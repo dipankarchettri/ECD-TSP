@@ -8,6 +8,7 @@ Three source modes:
 API key is read from the OCM_API_KEY environment variable only.
 Raw API responses are cached to data/raw/ and never overwritten.
 """
+
 from __future__ import annotations
 
 import json
@@ -16,17 +17,18 @@ import os
 import time
 from collections import Counter
 from datetime import date
-from pathlib import Path
 
 import requests
 
 from evrp.domain.entities import LatLon, Station
+from evrp.paths import data_raw_dir
 
 logger = logging.getLogger(__name__)
 
 _OCM_BASE = "https://api.openchargemap.io/v3/poi/"
 _UA = "EVRP-Dissertation/1.0 (academic research)"
-_RAW_DIR = Path(__file__).resolve().parent.parent.parent / "data" / "raw"
+
+_RAW_DIR = data_raw_dir()
 _RETRY_BACKOFF_S = 2.0
 _OVERPASS_URL_DEFAULT = "https://overpass-api.de/api/interpreter"
 
@@ -41,10 +43,15 @@ IMPUTE_DC_KW = 50.0
 # OCM
 # ------------------------------------------------------------------ #
 
-def _fetch_ocm(lat: float, lon: float, radius_km: float, max_results: int = 500) -> list[dict]:
+
+def _fetch_ocm(
+    lat: float, lon: float, radius_km: float, max_results: int = 500
+) -> list[dict]:
     key = os.environ.get("OCM_API_KEY", "")
     if not key:
-        raise OSError("OCM_API_KEY not set in environment. Get a free key at openchargemap.org")
+        raise OSError(
+            "OCM_API_KEY not set in environment. Get a free key at openchargemap.org"
+        )
 
     params = {
         "output": "json",
@@ -57,7 +64,9 @@ def _fetch_ocm(lat: float, lon: float, radius_km: float, max_results: int = 500)
         "verbose": "false",
         "key": key,
     }
-    resp = requests.get(_OCM_BASE, params=params, headers={"User-Agent": _UA}, timeout=60)
+    resp = requests.get(
+        _OCM_BASE, params=params, headers={"User-Agent": _UA}, timeout=60
+    )
     resp.raise_for_status()
     return resp.json()
 
@@ -88,11 +97,13 @@ def _parse_ocm(pois: list[dict]) -> tuple[list[dict], dict]:
                 is_dc = (c.get("CurrentTypeID") == 30) or ctype in (2, 33)
                 kw = IMPUTE_DC_KW if is_dc else IMPUTE_AC_KW
                 imputed = True
-            conns.append({
-                "type": CONNECTOR_WHITELIST[ctype],
-                "power_kw": float(kw),
-                "quantity": int(c.get("Quantity") or 1),
-            })
+            conns.append(
+                {
+                    "type": CONNECTOR_WHITELIST[ctype],
+                    "power_kw": float(kw),
+                    "quantity": int(c.get("Quantity") or 1),
+                }
+            )
         if not conns:
             stats["dropped_no_usable_connector"] += 1
             continue
@@ -101,17 +112,19 @@ def _parse_ocm(pois: list[dict]) -> tuple[list[dict], dict]:
         if imputed:
             stats["power_imputed"] += 1
 
-        stations.append({
-            "source": "ocm",
-            "id": poi.get("ID"),
-            "name": addr.get("Title"),
-            "lat": lat,
-            "lon": lon,
-            "operator_id": poi.get("OperatorID"),
-            "connections": conns,
-            "max_power_kw": max(c["power_kw"] for c in conns),
-            "n_bays": sum(c["quantity"] for c in conns),
-        })
+        stations.append(
+            {
+                "source": "ocm",
+                "id": poi.get("ID"),
+                "name": addr.get("Title"),
+                "lat": lat,
+                "lon": lon,
+                "operator_id": poi.get("OperatorID"),
+                "connections": conns,
+                "max_power_kw": max(c["power_kw"] for c in conns),
+                "n_bays": sum(c["quantity"] for c in conns),
+            }
+        )
     return stations, dict(stats)
 
 
@@ -119,18 +132,23 @@ def _parse_ocm(pois: list[dict]) -> tuple[list[dict], dict]:
 # OSM Overpass
 # ------------------------------------------------------------------ #
 
-def _fetch_osm(bbox_str: str, max_results: int = 1000, url: str = _OVERPASS_URL_DEFAULT) -> list[dict]:
+
+def _fetch_osm(
+    bbox_str: str, max_results: int = 1000, url: str = _OVERPASS_URL_DEFAULT
+) -> list[dict]:
     query = (
-        '[out:json][timeout:60];'
+        "[out:json][timeout:60];"
         f'node["amenity"="charging_station"]({bbox_str});'
-        'out body;'
+        "out body;"
     )
     last_exc = None
     for attempt in range(4):
         try:
-            resp = requests.post(url, data=query, headers={"User-Agent": _UA}, timeout=90)
+            resp = requests.post(
+                url, data=query, headers={"User-Agent": _UA}, timeout=90
+            )
             if resp.status_code in (429, 504):
-                wait = _RETRY_BACKOFF_S * (2 ** attempt)
+                wait = _RETRY_BACKOFF_S * (2**attempt)
                 logger.warning("Overpass %d, retrying in %.1fs", resp.status_code, wait)
                 time.sleep(wait)
                 continue
@@ -139,7 +157,7 @@ def _fetch_osm(bbox_str: str, max_results: int = 1000, url: str = _OVERPASS_URL_
         except requests.RequestException as exc:
             last_exc = exc
             if attempt < 3:
-                time.sleep(_RETRY_BACKOFF_S * (2 ** attempt))
+                time.sleep(_RETRY_BACKOFF_S * (2**attempt))
     raise RuntimeError(f"OSM Overpass query failed: {last_exc}") from last_exc
 
 
@@ -154,8 +172,12 @@ def _parse_osm(nodes: list[dict]) -> list[dict]:
         tags = el.get("tags") or {}
         # Extract power from socket:*:output tags, fallback to capacity or default.
         power_kw = None
-        for key in ("socket:type2:output", "socket:type2_cable:output",
-                    "socket:type2_combo:output", "socket:chademo:output"):
+        for key in (
+            "socket:type2:output",
+            "socket:type2_cable:output",
+            "socket:type2_combo:output",
+            "socket:chademo:output",
+        ):
             val = tags.get(key)
             if val:
                 try:
@@ -169,17 +191,19 @@ def _parse_osm(nodes: list[dict]) -> list[dict]:
                 power_kw = float(tags.get("capacity", 0.0))
             except (ValueError, TypeError):
                 power_kw = IMPUTE_AC_KW
-        stations.append({
-            "source": "osm",
-            "id": el.get("id"),
-            "name": tags.get("name"),
-            "lat": lat,
-            "lon": lon,
-            "operator_id": None,
-            "connections": [{"type": "OSM", "power_kw": power_kw, "quantity": 1}],
-            "max_power_kw": power_kw,
-            "n_bays": int(tags.get("capacity", 1)),
-        })
+        stations.append(
+            {
+                "source": "osm",
+                "id": el.get("id"),
+                "name": tags.get("name"),
+                "lat": lat,
+                "lon": lon,
+                "operator_id": None,
+                "connections": [{"type": "OSM", "power_kw": power_kw, "quantity": 1}],
+                "max_power_kw": power_kw,
+                "n_bays": int(tags.get("capacity", 1)),
+            }
+        )
     return stations
 
 
@@ -187,8 +211,10 @@ def _parse_osm(nodes: list[dict]) -> list[dict]:
 # Merge
 # ------------------------------------------------------------------ #
 
+
 def _hav(a: LatLon, b: LatLon) -> float:
     from math import asin, cos, radians, sin, sqrt
+
     R = 6_371_000.0
     d_lat = radians(b.lat - a.lat)
     d_lon = radians(b.lon - a.lon)
@@ -281,8 +307,11 @@ def fetch_stations(
     if source in ("ocm", "merged"):
         if lat is None or lon is None:
             raise ValueError("lat/lon required for OCM source")
-        # Cache check.
-        cache_path = _RAW_DIR / f"ocm_{lat}_{lon}_{radius_km}km_{max_results}.json"
+        today = date.today().isoformat()
+        # Date-stamped filename: immutable per fetch date.
+        cache_path = (
+            _RAW_DIR / f"ocm_{lat}_{lon}_{radius_km}km_{max_results}_{today}.json"
+        )
         if cache and cache_path.exists():
             logger.info("Using cached OCM response: %s", cache_path)
             payload = json.loads(cache_path.read_text())
@@ -291,20 +320,31 @@ def fetch_stations(
             pois = _fetch_ocm(lat, lon, radius_km, max_results)
             ocm_raw, ocm_stats = _parse_ocm(pois)
             _RAW_DIR.mkdir(parents=True, exist_ok=True)
-            cache_path.write_text(json.dumps({
-                "metadata": {
-                    "source": "Open Charge Map API v3",
-                    "fetched_on": date.today().isoformat(),
-                    "query": {"lat": lat, "lon": lon, "radius_km": radius_km},
-                    "counts": ocm_stats,
-                },
-                "stations": ocm_raw,
-            }, indent=2))
+            if cache_path.exists():
+                raise FileExistsError(
+                    f"Refusing to overwrite existing cache: {cache_path}. "
+                    f"Delete it manually if you need fresh data."
+                )
+            cache_path.write_text(
+                json.dumps(
+                    {
+                        "metadata": {
+                            "source": "Open Charge Map API v3",
+                            "fetched_on": date.today().isoformat(),
+                            "query": {"lat": lat, "lon": lon, "radius_km": radius_km},
+                            "counts": ocm_stats,
+                        },
+                        "stations": ocm_raw,
+                    },
+                    indent=2,
+                )
+            )
 
     if source in ("osm", "merged"):
         if not bbox_str:
             raise ValueError("bbox_str required for OSM source")
-        cache_path = _RAW_DIR / f"osm_{hash(bbox_str)}.json"
+        today = date.today().isoformat()
+        cache_path = _RAW_DIR / f"osm_{hash(bbox_str)}_{today}.json"
         if cache and cache_path.exists():
             logger.info("Using cached OSM response: %s", cache_path)
             payload = json.loads(cache_path.read_text())
@@ -313,10 +353,23 @@ def fetch_stations(
             nodes = _fetch_osm(bbox_str, max_results)
             osm_raw = _parse_osm(nodes)
             _RAW_DIR.mkdir(parents=True, exist_ok=True)
-            cache_path.write_text(json.dumps({
-                "metadata": {"source": "OSM Overpass", "fetched_on": date.today().isoformat()},
-                "stations": osm_raw,
-            }, indent=2))
+            if cache_path.exists():
+                raise FileExistsError(
+                    f"Refusing to overwrite existing cache: {cache_path}. "
+                    f"Delete it manually if you need fresh data."
+                )
+            cache_path.write_text(
+                json.dumps(
+                    {
+                        "metadata": {
+                            "source": "OSM Overpass",
+                            "fetched_on": date.today().isoformat(),
+                        },
+                        "stations": osm_raw,
+                    },
+                    indent=2,
+                )
+            )
 
     if source == "merged":
         merged, counts = merge_stations(ocm_raw, osm_raw, merge_distance_m)
@@ -332,12 +385,18 @@ def fetch_stations(
         s["id"] = idx + 1
 
     stations = [
-        Station(id=s["id"], coords=LatLon(s["lat"], s["lon"]), power_kw=s["max_power_kw"])
+        Station(
+            id=s["id"], coords=LatLon(s["lat"], s["lon"]), power_kw=s["max_power_kw"]
+        )
         for s in merged
     ]
 
-    n_imputed = sum(1 for s in merged for c in s.get("connections", [])
-                    if c.get("power_kw") in (IMPUTE_AC_KW, IMPUTE_DC_KW))
+    n_imputed = sum(
+        1
+        for s in merged
+        for c in s.get("connections", [])
+        if c.get("power_kw") in (IMPUTE_AC_KW, IMPUTE_DC_KW)
+    )
     n_kept = len(merged)
     imputation_frac = n_imputed / n_kept if n_kept else 0.0
 
@@ -346,12 +405,19 @@ def fetch_stations(
         "counts": {**counts, "total": len(stations)},
         "overlap": counts["osm_dropped_overlap"] if source == "merged" else 0,
         "imputation_frac": imputation_frac,
-        "imputation_rule": f"missing PowerKW -> {IMPUTE_AC_KW} kW (AC) / {IMPUTE_DC_KW} kW (DC)",
+        "imputation_rule": (
+            f"missing PowerKW -> {IMPUTE_AC_KW} kW (AC) / {IMPUTE_DC_KW} kW (DC)"
+        ),
         "fetched_on": date.today().isoformat(),
     }
 
-    logger.info("Fetched %d stations (ocm=%d, osm=%d, overlap=%d)",
-                len(stations), counts["ocm"], counts["osm"], meta["overlap"])
+    logger.info(
+        "Fetched %d stations (ocm=%d, osm=%d, overlap=%d)",
+        len(stations),
+        counts["ocm"],
+        counts["osm"],
+        meta["overlap"],
+    )
     if imputation_frac > 0:
         logger.info("Imputed %.1f%% of station power ratings", imputation_frac * 100)
 

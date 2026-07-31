@@ -3,6 +3,7 @@
 Connects to a local OSRM backend. Matrix requests chunk above max_table_size.
 Null distances become inf with a warning. Snap distances >200 m get a warning.
 """
+
 from __future__ import annotations
 
 import logging
@@ -57,9 +58,7 @@ class OSRMProvider(RoutingProvider):
             B = self.max_table_size // 2
             while B >= 1:
                 try:
-                    logger.info(
-                        "OSRM matrix %dx%d: chunking (block=%d)", n, n, B
-                    )
+                    logger.info("OSRM matrix %dx%d: chunking (block=%d)", n, n, B)
                     dist, dur, snaps = self._table_chunked(coords, B)
                     break
                 except _TooBigError:
@@ -97,9 +96,7 @@ class OSRMProvider(RoutingProvider):
 
         return dist, dur, all_snaps
 
-    def _table_block(
-        self, src: list[LatLon], dst: list[LatLon]
-    ) -> tuple:
+    def _table_block(self, src: list[LatLon], dst: list[LatLon]) -> tuple:
         combined = src + dst
         coord_str = ";".join(f"{c.lon},{c.lat}" for c in combined)
         src_idx = ";".join(str(i) for i in range(len(src)))
@@ -147,7 +144,10 @@ class OSRMProvider(RoutingProvider):
         if far:
             logger.warning(
                 "OSRM snap >%.0f m for %d/%d locations (max %.1f m)",
-                _SNAP_WARN_M, len(far), len(snaps), max(far),
+                _SNAP_WARN_M,
+                len(far),
+                len(snaps),
+                max(far),
             )
 
 
@@ -175,7 +175,9 @@ def _parse_table(data: dict, n_src: int, n_dst: int | None = None) -> tuple:
 
     for i in range(n_src):
         for j in range(n_dst):
-            d_val = raw_dist[i][j] if i < len(raw_dist) and j < len(raw_dist[i]) else None
+            d_val = (
+                raw_dist[i][j] if i < len(raw_dist) and j < len(raw_dist[i]) else None
+            )
             t_val = raw_dur[i][j] if i < len(raw_dur) and j < len(raw_dur[i]) else None
             if d_val is None or t_val is None:
                 null_count += 1
@@ -184,6 +186,8 @@ def _parse_table(data: dict, n_src: int, n_dst: int | None = None) -> tuple:
                 dur[i, j] = t_val
 
     if null_count:
-        logger.warning("OSRM returned null for %d/%d pairs — set to inf", null_count, n_src * n_dst)
+        logger.warning(
+            "OSRM returned null for %d/%d pairs — set to inf", null_count, n_src * n_dst
+        )
 
     return dist, dur, flat_snaps

@@ -1,4 +1,5 @@
 """GA operators — OX, mutations. Stub."""
+
 from __future__ import annotations
 
 

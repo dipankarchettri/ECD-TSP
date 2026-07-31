@@ -4,22 +4,23 @@ Samples demand nodes inside a bounding box from shops, restaurants, offices,
 and cafes.  Deterministic given a seed from rng.make_rng().  Validates ~n
 candidates (not all 17904) for snap distance and minimum separation.
 """
+
 from __future__ import annotations
 
 import json
 import logging
 import time
-from pathlib import Path
 
 import requests
 
 from evrp.domain.entities import Customer, LatLon
+from evrp.paths import data_raw_dir
 from evrp.rng import make_rng
 
 logger = logging.getLogger(__name__)
 
 _OVERPASS_URL_DEFAULT = "https://overpass-api.de/api/interpreter"
-_RAW_DIR = Path(__file__).resolve().parent.parent.parent / "data" / "raw"
+_RAW_DIR = data_raw_dir()
 _UA = "EVRP-Dissertation/1.0 (academic research)"
 _RETRY_STATUSES = {429, 504}
 _RETRY_BACKOFF_S = 2.0
@@ -48,6 +49,7 @@ TW_CLASS_WEIGHTS = {"C": 0.3, "R": 0.4, "RC": 0.3}
 
 def _hav(a: LatLon, b: LatLon) -> float:
     from math import asin, cos, radians, sin, sqrt
+
     R = 6_371_000.0
     d_lat = radians(b.lat - a.lat)
     d_lon = radians(b.lon - a.lon)
@@ -56,12 +58,16 @@ def _hav(a: LatLon, b: LatLon) -> float:
     return R * 2 * asin(sqrt(h))
 
 
-def _snap(lat: float, lon: float, osrm_base: str = "http://localhost:5000") -> float:
-    """Snap a coordinate to the OSRM road network and return the snap distance in metres."""
-    url = (
-        f"{osrm_base}/nearest/v1/driving/{lon},{lat}"
-        "?number=1"
-    )
+def _snap(
+    lat: float,
+    lon: float,
+    osrm_base: str = "http://localhost:5000",
+) -> float:
+    """Snap a coordinate to the OSRM road network.
+
+    Returns snap distance in metres.
+    """
+    url = f"{osrm_base}/nearest/v1/driving/{lon},{lat}?number=1"
     resp = _HTTP_SESSION.get(url, timeout=10)
     resp.raise_for_status()
     waypoint = resp.json()["waypoints"][0]
@@ -85,7 +91,7 @@ def _query_overpass(bbox_str: str, url: str) -> list[dict]:
                 timeout=90,
             )
             if resp.status_code in _RETRY_STATUSES:
-                wait = _RETRY_BACKOFF_S * (2 ** attempt)
+                wait = _RETRY_BACKOFF_S * (2**attempt)
                 logger.warning("Overpass %d, retrying in %.1fs", resp.status_code, wait)
                 time.sleep(wait)
                 continue
@@ -94,8 +100,10 @@ def _query_overpass(bbox_str: str, url: str) -> list[dict]:
         except requests.RequestException as exc:
             last_exc = exc
             if attempt < 3:
-                time.sleep(_RETRY_BACKOFF_S * (2 ** attempt))
-    raise RuntimeError(f"Overpass query failed after 4 attempts: {last_exc}") from last_exc
+                time.sleep(_RETRY_BACKOFF_S * (2**attempt))
+    raise RuntimeError(
+        f"Overpass query failed after 4 attempts: {last_exc}"
+    ) from last_exc
 
 
 def sample_customers(
@@ -137,12 +145,17 @@ def sample_customers(
     else:
         _RAW_DIR.mkdir(parents=True, exist_ok=True)
         elements = _query_overpass(bbox_str, overpass_url)
-        cache_path.write_text(json.dumps({
-            "source": "Overpass API",
-            "fetched_on": __import__("datetime").date.today().isoformat(),
-            "bbox": bbox_str,
-            "elements": elements,
-        }, indent=2))
+        cache_path.write_text(
+            json.dumps(
+                {
+                    "source": "Overpass API",
+                    "fetched_on": __import__("datetime").date.today().isoformat(),
+                    "bbox": bbox_str,
+                    "elements": elements,
+                },
+                indent=2,
+            )
+        )
 
     # Deduplicate and extract candidates.
     seen_ids: set[int] = set()
@@ -246,17 +259,22 @@ def sample_customers(
         tw_start, tw_width, tw_dur = TW_CLASSES[cls_name]
         tw_start = tw_start + rng2.uniform(0, 7200)
         tw = tw_start + rng2.uniform(tw_width, tw_dur)
-        customers.append(Customer(
-            id=idx2 + 1,
-            demand_kg=float(rng2.uniform(5.0, 150.0)),
-            service_time_s=float(rng2.uniform(120.0, 600.0)),
-            tw_start=tw_start,
-            tw_end=min(tw, 28800.0),
-            coords=ll,
-        ))
+        customers.append(
+            Customer(
+                id=idx2 + 1,
+                demand_kg=float(rng2.uniform(5.0, 150.0)),
+                service_time_s=float(rng2.uniform(120.0, 600.0)),
+                tw_start=tw_start,
+                tw_end=min(tw, 28800.0),
+                coords=ll,
+            )
+        )
 
     logger.info(
         "Sampled %d customers (%d snap rejected, %d sep rejected, %d draws)",
-        stats["kept"], stats["snap_rejected"], stats["sep_rejected"], stats["draws_used"],
+        stats["kept"],
+        stats["snap_rejected"],
+        stats["sep_rejected"],
+        stats["draws_used"],
     )
     return customers, stats

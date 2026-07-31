@@ -2,12 +2,13 @@
 
 Station markers sized by power_kw.  Saved to HTML.
 """
+
 from __future__ import annotations
 
 import logging
 from pathlib import Path
 
-from evrp.domain.entities import Depot, Instance
+from evrp.domain.entities import Instance
 
 logger = logging.getLogger(__name__)
 
@@ -43,7 +44,10 @@ def render_map(instance: Instance, output_path: str | Path) -> Path:
     # Depot.
     folium.Marker(
         depot_coords,
-        popup=f"Depot (TW: {instance.depot.tw_start_s:.0f}s–{instance.depot.tw_end_s:.0f}s)",
+        popup=(
+            f"Depot (TW: {instance.depot.tw_start_s:.0f}s"
+            f"–{instance.depot.tw_end_s:.0f}s)"
+        ),
         icon=folium.Icon(color="red", icon="warehouse", prefix="fa"),
     ).add_to(m)
 
@@ -56,7 +60,7 @@ def render_map(instance: Instance, output_path: str | Path) -> Path:
             fill=True,
             fill_opacity=0.6,
             popup=f"Customer {c.id}: demand={c.demand_kg:.0f}kg, "
-                  f"TW={c.tw_start:.0f}–{c.tw_end:.0f}s",
+            f"TW={c.tw_start:.0f}–{c.tw_end:.0f}s",
         ).add_to(m)
 
     # Stations — clustered for cleanliness.

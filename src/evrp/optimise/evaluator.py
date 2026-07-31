@@ -2,6 +2,7 @@
 
 Stub for Milestone 1.  Full implementation in later milestones.
 """
+
 from __future__ import annotations
 
 from enum import IntEnum

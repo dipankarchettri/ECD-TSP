@@ -1,4 +1,5 @@
 """Exact MILP baseline for small instances. Stub."""
+
 from __future__ import annotations
 
 from evrp.optimise.types import LPResult

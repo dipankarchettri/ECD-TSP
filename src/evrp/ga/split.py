@@ -1,4 +1,5 @@
 """Split: optimal partition of a giant tour into routes. Stub."""
+
 from __future__ import annotations
 
 from evrp.domain.interfaces import Context

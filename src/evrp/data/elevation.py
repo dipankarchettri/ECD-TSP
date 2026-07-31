@@ -11,6 +11,7 @@ Gradient clamping (±12 %) is applied when computing the arc delta matrix.
 
 Validates: nodata masked, out-of-bounds raises, plausible band enforced.
 """
+
 from __future__ import annotations
 
 import logging
@@ -20,10 +21,11 @@ from pathlib import Path
 import numpy as np
 
 from evrp.domain.entities import LatLon
+from evrp.paths import data_raw_dir
 
 logger = logging.getLogger(__name__)
 
-_DEM_DIR_DEFAULT = Path(__file__).resolve().parent.parent.parent / "data" / "raw" / "dem"
+_DEM_DIR_DEFAULT = data_raw_dir() / "dem"
 _SMOOTH_WINDOW = 5
 _GRADIENT_CLAMP = 0.12
 _PROFILE_SAMPLE_M = 100.0
@@ -44,6 +46,7 @@ def _plausible_band_for_bbox(
 def _hav(a: LatLon, b: LatLon) -> float:
     """Metres between two coords."""
     from math import asin, cos, radians, sin, sqrt
+
     R = 6_371_000.0
     d_lat = radians(b.lat - a.lat)
     d_lon = radians(b.lon - a.lon)
@@ -64,23 +67,31 @@ def _load_rasters(dem_dir: Path) -> list[tuple]:
     rasters = []
     for tile in tiles:
         src = rasterio.open(tile)
-        # Assert bounds match filename (SRS convention: NxxEyyy = [xx,xx+1]×[yyy,yyy+1]).
+        # Assert bounds match filename
+        # (SRS convention: NxxEyyy = [xx,xx+1]×[yyy,yyy+1]).
         name = tile.stem  # e.g. "N12E077"
         expected_lat = int(name[1:3])
         expected_lon = int(name[4:7])
-        expected = (
-            expected_lon, expected_lat, expected_lon + 1, expected_lat + 1
+        expected = (expected_lon, expected_lat, expected_lon + 1, expected_lat + 1)
+        actual = (
+            round(src.bounds.left, 4),
+            round(src.bounds.bottom, 4),
+            round(src.bounds.right, 4),
+            round(src.bounds.top, 4),
         )
-        actual = (round(src.bounds.left, 4), round(src.bounds.bottom, 4),
-                  round(src.bounds.right, 4), round(src.bounds.top, 4))
         if not all(abs(a - e) < 0.001 for a, e in zip(actual, expected)):
             raise ValueError(
                 f"Tile {tile.name} bounds {src.bounds} don't match filename convention "
                 f"N{expected_lat}E{expected_lon:03d} = {expected}. "
                 f"Georeferencing is wrong — check conversion script."
             )
-        logger.info("Loaded DEM tile: %s (%dx%d, bbox=%s)",
-                     tile.name, src.width, src.height, src.bounds)
+        logger.info(
+            "Loaded DEM tile: %s (%dx%d, bbox=%s)",
+            tile.name,
+            src.width,
+            src.height,
+            src.bounds,
+        )
         rasters.append((src, src.read(1), src.transform))
     return rasters
 
@@ -146,11 +157,17 @@ def _sample_points(
                 continue
             if 0 <= row < dem.shape[0] and 0 <= col < dem.shape[1]:
                 depot_elev = float(dem[row, col])
-                print(f"Depot ({depot_lat}, {depot_lon}) elevation: {depot_elev:.0f}m "
-                      f"(expected ~900m for Bengaluru)")
+                print(
+                    f"Depot ({depot_lat}, {depot_lon}) elevation: {depot_elev:.0f}m "
+                    f"(expected ~900m for Bengaluru)"
+                )
                 if abs(depot_elev - 900.0) > 200.0:
-                    print(f"  WARNING: depot elevation {depot_elev:.0f}m deviates >200m "
-                          f"from expected ~900m — verify DEM source/CRS")
+                    msg = (
+                        f"WARNING: depot elevation {depot_elev:.0f}m "
+                        f"deviates >200m from expected ~900m "
+                        f"— verify DEM source/CRS"
+                    )
+                    print(f"  {msg}")
                 break
 
     return result
@@ -181,7 +198,9 @@ def _compute_node_delta(
 
 
 def _interpolate_profile(
-    a: LatLon, b: LatLon, interval_m: float = _PROFILE_SAMPLE_M,
+    a: LatLon,
+    b: LatLon,
+    interval_m: float = _PROFILE_SAMPLE_M,
 ) -> list[LatLon]:
     """Interpolate points every interval_m along the straight line a→b."""
     dist = _hav(a, b)
@@ -189,7 +208,9 @@ def _interpolate_profile(
         return [a, b]
     n = max(2, int(math.ceil(dist / interval_m)))
     return [
-        LatLon(a.lat + i * (b.lat - a.lat) / (n - 1), a.lon + i * (b.lon - a.lon) / (n - 1))
+        LatLon(
+            a.lat + i * (b.lat - a.lat) / (n - 1), a.lon + i * (b.lon - a.lon) / (n - 1)
+        )
         for i in range(n)
     ]
 
@@ -220,7 +241,8 @@ def _compute_profile(
             elev_profile = _sample_points(profile_pts, rasters, elevation_band)
             elev_profile = _moving_average(elev_profile, smoothing_window)
             signed_sum = sum(
-                elev_profile[k + 1] - elev_profile[k] for k in range(len(elev_profile) - 1)
+                elev_profile[k + 1] - elev_profile[k]
+                for k in range(len(elev_profile) - 1)
             )
             dist = _hav(coords[i], coords[j])
             if dist > 0:
@@ -272,7 +294,9 @@ def compute_elevation(
     band = elevation_band
     depot_ll = depot_lat_lon
     if mode == "profile":
-        elev_nodes, delta = _compute_profile(coords, rasters, smoothing_window, gradient_clamp, band, depot_ll)
+        elev_nodes, delta = _compute_profile(
+            coords, rasters, smoothing_window, gradient_clamp, band, depot_ll
+        )
         return elev_nodes, delta
     elev_nodes = _compute_node_delta(coords, rasters, smoothing_window, band, depot_ll)
     return elev_nodes, None

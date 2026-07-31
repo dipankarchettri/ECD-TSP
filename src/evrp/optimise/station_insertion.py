@@ -1,4 +1,5 @@
 """Station insertion with min-detour. Stub."""
+
 from __future__ import annotations
 
 from evrp.domain.interfaces import Context

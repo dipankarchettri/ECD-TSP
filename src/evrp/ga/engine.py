@@ -1,4 +1,5 @@
 """GA main loop. Stub."""
+
 from __future__ import annotations
 
 from evrp.optimise.evaluator import EvaluationCascade

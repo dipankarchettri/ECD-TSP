@@ -6,6 +6,7 @@ is passed explicitly.  Elevation raises unless elevation=False is passed.
 Degraded-mode flags are recorded in metadata AND encoded in the output filename
 (e.g. bengaluru_n100_haversine_noelev_seed42.json).
 """
+
 from __future__ import annotations
 
 import logging
@@ -14,15 +15,16 @@ from datetime import date
 from pathlib import Path
 
 import numpy as np
+import requests
 
 from evrp.config import load_config
 from evrp.data.customers import sample_customers
 from evrp.data.elevation import compute_elevation
+from evrp.data.haversine import HaversineProvider
 from evrp.data.ocm import fetch_stations
+from evrp.data.osrm import OSRMProvider
 from evrp.data.weather import fetch_temperature
 from evrp.domain.entities import Depot, Instance, LatLon, Vehicle
-from evrp.data.haversine import HaversineProvider
-from evrp.data.osrm import OSRMProvider
 from evrp.rng import make_rng
 
 logger = logging.getLogger(__name__)
@@ -31,6 +33,7 @@ logger = logging.getLogger(__name__)
 # ------------------------------------------------------------------ #
 # Feasibility check
 # ------------------------------------------------------------------ #
+
 
 def _check_feasibility(
     instance: Instance,
@@ -42,7 +45,6 @@ def _check_feasibility(
     Returns stats dict.  Raises RuntimeError if any customer fails.
     """
     dist = instance.distance_m
-    dur = instance.duration_s
     N = len(instance.customers)
     S = len(instance.stations)
     n_total = 1 + N + S
@@ -79,8 +81,11 @@ def _check_feasibility(
         for j in range(N + 1, n_total):
             d_i_s = dist[i, j]
             d_s_0 = dist[j, 0]
-            if (math.isfinite(d_i_s) and math.isfinite(d_s_0)
-                    and d_i_s + d_s_0 <= max_range_m):
+            if (
+                math.isfinite(d_i_s)
+                and math.isfinite(d_s_0)
+                and d_i_s + d_s_0 <= max_range_m
+            ):
                 reachable = True
                 nearest_dist = min(nearest_dist, d_i_s)
                 break
@@ -116,7 +121,9 @@ def _check_feasibility(
     logger.info(
         "Feasibility OK: %d/%d customers reachable, "
         "mean dist to nearest station %.0f m",
-        stats["n_checked"], N, stats["mean_dist_to_station_m"],
+        stats["n_checked"],
+        N,
+        stats["mean_dist_to_station_m"],
     )
     return stats
 
@@ -124,6 +131,7 @@ def _check_feasibility(
 # ------------------------------------------------------------------ #
 # Matrix derivation (node_delta mode)
 # ------------------------------------------------------------------ #
+
 
 def _derive_node_delta_matrix(
     coords: list[LatLon],
@@ -146,6 +154,7 @@ def _derive_node_delta_matrix(
 
 def _hav(a: LatLon, b: LatLon) -> float:
     from math import asin, cos, radians, sin, sqrt
+
     R = 6_371_000.0
     d_lat = radians(b.lat - a.lat)
     d_lon = radians(b.lon - a.lon)
@@ -157,6 +166,7 @@ def _hav(a: LatLon, b: LatLon) -> float:
 # ------------------------------------------------------------------ #
 # Build
 # ------------------------------------------------------------------ #
+
 
 def build_instance(
     config_path: str | Path,
@@ -187,7 +197,7 @@ def build_instance(
     ic = cfg.instance
 
     seed = ic.seed
-    rng = make_rng(seed, "instance", 0)
+    make_rng(seed, "instance", 0)
 
     # ---- BBox helpers ----
     def _bbox():
@@ -221,8 +231,12 @@ def build_instance(
         overpass_url=dc.overpass_url,
         osrm_base="http://localhost:5000",
     )
-    logger.info("Got %d customers (%d snap rejected, %d sep rejected)",
-                cust_stats["kept"], cust_stats["snap_rejected"], cust_stats["sep_rejected"])
+    logger.info(
+        "Got %d customers (%d snap rejected, %d sep rejected)",
+        cust_stats["kept"],
+        cust_stats["snap_rejected"],
+        cust_stats["sep_rejected"],
+    )
 
     # ---- Depot ----
     depot = Depot(
@@ -248,7 +262,9 @@ def build_instance(
     )
 
     # ---- Flat coordinate list ----
-    all_coords = [depot.coords] + [c.coords for c in customers] + [s.coords for s in stations]
+    all_coords = (
+        [depot.coords] + [c.coords for c in customers] + [s.coords for s in stations]
+    )
     n = len(all_coords)
 
     # ---- Routing matrices ----
@@ -296,8 +312,10 @@ def build_instance(
     temperature_start_hour = None
     try:
         series = fetch_temperature(
-            dc.depot_lat, dc.depot_lon,
-            ic.weather_date, ic.weather_date,
+            dc.depot_lat,
+            dc.depot_lon,
+            ic.weather_date,
+            ic.weather_date,
         )
         # Resample to hourly, fill missing.
         series = series.resample("1h").mean().ffill().bfill()
@@ -369,8 +387,13 @@ def build_instance(
         temperature_start_hour=temperature_start_hour,
     )
 
-    logger.info("Instance built: %d customers, %d stations, %d vehicles, N=%d",
-                len(customers), len(stations), len(vehicles), n)
+    logger.info(
+        "Instance built: %d customers, %d stations, %d vehicles, N=%d",
+        len(customers),
+        len(stations),
+        len(vehicles),
+        n,
+    )
     return instance
 
 

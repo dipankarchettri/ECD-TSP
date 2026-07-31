@@ -2,6 +2,7 @@
 
 Replace any implementation without touching the rest of the system.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -19,12 +20,14 @@ from evrp.domain.state import FleetState
 @dataclass(frozen=True)
 class Geometry:
     """Polyline for visualisation."""
+
     points: list[LatLon]
 
 
 @dataclass(frozen=True)
 class TariffPeriod:
     """One time-of-use price slab (seconds from horizon start)."""
+
     start_s: float
     end_s: float
     price_per_kwh: float
@@ -33,6 +36,7 @@ class TariffPeriod:
 @dataclass(frozen=True)
 class Context:
     """Everything the evaluator needs for one route."""
+
     vehicle: Vehicle
     energy_model: EnergyModel  # type: ignore[name-defined]
     stations: dict[int, Station]
@@ -42,6 +46,7 @@ class Context:
 @dataclass(frozen=True)
 class Evaluation:
     """Result of evaluating a route."""
+
     cost: CostBreakdown
     feasible: bool
     soc_arrival: list[float]
@@ -52,6 +57,7 @@ class Evaluation:
 @dataclass
 class Event:
     """Disruption event. Subclassed for each kind."""
+
     type: str
     time: float
     payload: dict

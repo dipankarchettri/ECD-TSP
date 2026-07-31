@@ -1,4 +1,5 @@
 """Smoke test for the energy model."""
+
 from __future__ import annotations
 
 import numpy as np

@@ -1,4 +1,5 @@
 """KPI field definitions — matches the parquet schema in docs/08 §8.1."""
+
 from __future__ import annotations
 
 from dataclasses import dataclass

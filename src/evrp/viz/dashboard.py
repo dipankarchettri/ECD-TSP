@@ -1,4 +1,5 @@
 """Streamlit dashboard. Stub."""
+
 from __future__ import annotations
 
 

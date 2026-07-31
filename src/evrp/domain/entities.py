@@ -1,8 +1,9 @@
 """Problem entities: LatLon, Customer, Station, Vehicle, Depot, Instance."""
+
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
@@ -11,6 +12,7 @@ import numpy as np
 @dataclass(frozen=True)
 class LatLon:
     """Geographic coordinate."""
+
     lat: float
     lon: float
 
@@ -18,6 +20,7 @@ class LatLon:
 @dataclass(frozen=True)
 class Customer:
     """A demand node."""
+
     id: int
     demand_kg: float
     service_time_s: float
@@ -29,6 +32,7 @@ class Customer:
 @dataclass(frozen=True)
 class Station:
     """A charging station node."""
+
     id: int
     coords: LatLon
     power_kw: float
@@ -37,6 +41,7 @@ class Station:
 @dataclass(frozen=True)
 class Vehicle:
     """Vehicle specification — the source of truth for capacity and SoC parameters."""
+
     id: int
     capacity_kwh: float
     payload_max_kg: float
@@ -49,6 +54,7 @@ class Vehicle:
 @dataclass(frozen=True)
 class Arc:
     """One directed arc between two node IDs."""
+
     from_node: int
     to_node: int
     distance_m: float
@@ -59,6 +65,7 @@ class Arc:
 @dataclass(frozen=True)
 class Depot:
     """Single depot — always node 0."""
+
     coords: LatLon
     tw_start_s: float
     tw_end_s: float
@@ -68,6 +75,7 @@ class Depot:
 # Instance — eq=False because it contains ndarrays.
 # Use the explicit equals() method for comparisons.
 # ------------------------------------------------------------------ #
+
 
 @dataclass(eq=False)
 class Instance:
@@ -79,6 +87,7 @@ class Instance:
     elevation_m is always present (N-vector, per-node elevation).
     elevation_delta_m is only present in profile mode (N×N, signed arc deltas).
     """
+
     metadata: dict
     depot: Depot
     customers: tuple[Customer, ...]
@@ -151,7 +160,6 @@ class Instance:
     def to_json(self, path: str | Path) -> Path:
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
-        stem = path.stem
         sidecar = path.with_suffix(".npz")
 
         payload = {
@@ -215,7 +223,6 @@ class Instance:
     def save_filename(self) -> str:
         """Encode degraded-mode flags in filename so approximations are visible."""
         parts = [f"n{len(self.customers)}"]
-        src = self.metadata.get("station_source", "unknown")
         prov = self.metadata.get("routing_provider", "unknown")
         if prov != "osrm":
             parts.append(prov)
@@ -241,11 +248,19 @@ def _latlon_from_dict(d: dict) -> LatLon:
 
 
 def _depot_to_dict(d: Depot) -> dict:
-    return {"coords": _latlon_to_dict(d.coords), "tw_start_s": d.tw_start_s, "tw_end_s": d.tw_end_s}
+    return {
+        "coords": _latlon_to_dict(d.coords),
+        "tw_start_s": d.tw_start_s,
+        "tw_end_s": d.tw_end_s,
+    }
 
 
 def _depot_from_dict(d: dict) -> Depot:
-    return Depot(coords=_latlon_from_dict(d["coords"]), tw_start_s=d["tw_start_s"], tw_end_s=d["tw_end_s"])
+    return Depot(
+        coords=_latlon_from_dict(d["coords"]),
+        tw_start_s=d["tw_start_s"],
+        tw_end_s=d["tw_end_s"],
+    )
 
 
 def _customer_to_dict(c: Customer) -> dict:
@@ -275,7 +290,9 @@ def _station_to_dict(s: Station) -> dict:
 
 
 def _station_from_dict(d: dict) -> Station:
-    return Station(id=d["id"], coords=_latlon_from_dict(d["coords"]), power_kw=d["power_kw"])
+    return Station(
+        id=d["id"], coords=_latlon_from_dict(d["coords"]), power_kw=d["power_kw"]
+    )
 
 
 def _vehicle_to_dict(v: Vehicle) -> dict:

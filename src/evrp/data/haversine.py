@@ -1,4 +1,5 @@
 """Great-circle routing provider. Self-contained, no network, for tests and fallback."""
+
 from __future__ import annotations
 
 import math
@@ -35,7 +36,10 @@ class HaversineProvider:
         R = 6_371_000.0
         dlat = math.radians(b.lat - a.lat)
         dlon = math.radians(b.lon - a.lon)
-        h = math.sin(dlat / 2) ** 2 + math.cos(math.radians(a.lat)) * math.cos(
-            math.radians(b.lat)
-        ) * math.sin(dlon / 2) ** 2
+        h = (
+            math.sin(dlat / 2) ** 2
+            + math.cos(math.radians(a.lat))
+            * math.cos(math.radians(b.lat))
+            * math.sin(dlon / 2) ** 2
+        )
         return 2 * R * math.asin(math.sqrt(h))

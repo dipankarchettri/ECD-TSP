@@ -1,4 +1,5 @@
 """Reproducible RNG — derives independent numpy Generators from (base_seed, stream_name, index)."""
+
 from __future__ import annotations
 
 import hashlib

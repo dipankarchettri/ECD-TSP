@@ -1,4 +1,5 @@
 """Fleet state — the executed / committed / planned three-way split."""
+
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -31,6 +32,7 @@ class VehicleState:
       3. soc_kwh ∈ [soc_min, soc_max] at every node of every executed prefix.
       4. No node in committed changes vehicle or position across re-optimisation.
     """
+
     vehicle_id: int
     status: VehicleStatus = VehicleStatus.IDLE
     position: LatLon | None = None
@@ -44,6 +46,7 @@ class VehicleState:
 @dataclass
 class FleetState:
     """Snapshot of the entire fleet at a clock time."""
+
     clock: float
     vehicles: dict[int, VehicleState] = field(default_factory=dict)
     pending_requests: list = field(default_factory=list)

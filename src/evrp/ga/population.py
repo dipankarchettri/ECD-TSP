@@ -1,4 +1,5 @@
 """GA population management — biased fitness, diversity. Stub."""
+
 from __future__ import annotations
 
 

@@ -1,23 +1,30 @@
 """Tests for the data layer: cache, Haversine, OSRM chunking, connection errors."""
+
 from __future__ import annotations
 
-import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
-from unittest.mock import patch
+from pathlib import Path
+from unittest.mock import MagicMock, patch
 
 import numpy as np
 import pytest
 
+from evrp.config import BBoxConfig
 from evrp.data.cache import MatrixCache
+from evrp.data.customers import sample_customers
+from evrp.data.elevation import _moving_average, compute_elevation
 from evrp.data.haversine import HaversineProvider
+from evrp.data.instance_builder import _check_feasibility
+from evrp.data.ocm import merge_stations
 from evrp.data.osrm import OSRMProvider, _parse_table
-from evrp.domain.entities import LatLon
+from evrp.domain.entities import Customer, Depot, Instance, LatLon, Station, Vehicle
 
 # ======================================================================== #
 # Fixtures
 # ======================================================================== #
+
 
 @pytest.fixture()
 def cache(tmp_path, monkeypatch):
@@ -51,8 +58,8 @@ def dur():
 # HaversineProvider
 # ======================================================================== #
 
-class TestHaversineProvider:
 
+class TestHaversineProvider:
     def test_satisfies_protocol(self):
         p = HaversineProvider()
         c = [LatLon(0, 0), LatLon(1, 1)]
@@ -94,8 +101,8 @@ class TestHaversineProvider:
 # MatrixCache
 # ======================================================================== #
 
-class TestMatrixCache:
 
+class TestMatrixCache:
     def test_roundtrip(self, cache, coords, dist, dur):
         key = cache.make_key(coords, "haversine/1.3")
         cache.put(key, dist, dur, coords)
@@ -161,6 +168,7 @@ class TestMatrixCache:
 # OSRMProvider — chunking logic (unit, no network)
 # ======================================================================== #
 
+
 class FakeProvider:
     """Returns M[i][j] = i*1000 + j so every value is unique."""
 
@@ -181,7 +189,6 @@ class FakeProvider:
 
 
 class TestOSRMChunking:
-
     def _make_provider(self, **kwargs):
         p = OSRMProvider(base_url="http://fake:9999", **kwargs)
         p._cache = MatrixCache()  # bypass disk cache
@@ -200,12 +207,10 @@ class TestOSRMChunking:
     def test_unchunked_single_call(self):
         p = self._make_provider(max_table_size=100)
         coords = [LatLon(float(i), float(i)) for i in range(20)]
-        mat20 = [[i*1000+j for j in range(20)] for i in range(20)]
+        mat20 = [[i * 1000 + j for j in range(20)] for i in range(20)]
         dist_arr = np.array(mat20)
         zero20 = np.zeros((20, 20))
-        with patch.object(
-            p, "_table_all", return_value=(dist_arr, zero20, [5.0]*20)
-        ):
+        with patch.object(p, "_table_all", return_value=(dist_arr, zero20, [5.0] * 20)):
             p._warn_snaps = lambda s: None
             dist, dur = p.matrix(coords)
             assert dist.shape == (20, 20)
@@ -215,7 +220,7 @@ class TestOSRMChunking:
         p = self._make_provider(max_table_size=6)
         n = 9
         coords = [LatLon(float(i), float(i)) for i in range(n)]
-        mat = [[i*1000+j for j in range(n)] for i in range(n)]
+        mat = [[i * 1000 + j for j in range(n)] for i in range(n)]
         expected_dist = np.array(mat, dtype=float)
         expected_dur = np.zeros((n, n))
 
@@ -224,9 +229,11 @@ class TestOSRMChunking:
             di = int(dst[0].lat)
             ns, nd = len(src), len(dst)
             return (
-                np.array([[(si+i)*1000+(di+j) for j in range(nd)] for i in range(ns)]),
+                np.array(
+                    [[(si + i) * 1000 + (di + j) for j in range(nd)] for i in range(ns)]
+                ),
                 np.zeros((ns, nd)),
-                [5.0]*ns,
+                [5.0] * ns,
             )
 
         with patch.object(p, "_table_block", side_effect=fake_block):
@@ -240,8 +247,8 @@ class TestOSRMChunking:
 # _parse_table
 # ======================================================================== #
 
-class TestParseTable:
 
+class TestParseTable:
     def test_basic(self):
         data = {
             "distances": [[0, 1000], [1000, 0]],
@@ -267,9 +274,11 @@ class TestParseTable:
 # OSRMProvider — connection error with timeout
 # ======================================================================== #
 
+
 class _TimeoutHandler(BaseHTTPRequestHandler):
     def do_get(self):
         time.sleep(10)
+
     def log_message(self, *a):
         pass
 
@@ -280,7 +289,6 @@ def _run_fake_server(port):
 
 
 class TestOSRMConnection:
-
     def test_connection_error(self):
         port = 19842
         t = threading.Thread(target=_run_fake_server, args=(port,), daemon=True)
@@ -301,11 +309,12 @@ class TestOSRMConnection:
 # Integration tests (deselected by default)
 # ======================================================================== #
 
+
 @pytest.mark.integration
 class TestIntegration:
-
     def test_osrm_50x50_matrix(self):
         import urllib.request
+
         try:
             urllib.request.urlopen(
                 "http://127.0.0.1:5000/route/v1/driving/77.59,12.97;77.62,13.01",
@@ -315,6 +324,7 @@ class TestIntegration:
             pytest.skip("Requires OSRM running on localhost:5000")
         from evrp.data.osrm import OSRMProvider
         from evrp.domain.entities import LatLon
+
         provider = OSRMProvider("http://127.0.0.1:5000", max_table_size=100)
         # 5x5 grid within Bengaluru bbox
         coords = [
@@ -335,10 +345,6 @@ class TestIntegration:
 # Instance round-trip
 # ======================================================================== #
 
-from evrp.config import BBoxConfig
-from evrp.data.instance_builder import _check_feasibility
-from evrp.domain.entities import Depot, Instance, Customer, Station, Vehicle, LatLon
-
 
 @pytest.fixture()
 def small_instance(tmp_path):
@@ -355,14 +361,43 @@ def small_instance(tmp_path):
         metadata={"seed": 42, "name": "test", "bbox": {"name": "test"}},
         depot=Depot(coords=coords[0], tw_start_s=0.0, tw_end_s=28800.0),
         customers=(
-            Customer(id=1, demand_kg=50.0, service_time_s=300.0, tw_start=0.0, tw_end=7200.0, coords=coords[1]),
-            Customer(id=2, demand_kg=80.0, service_time_s=600.0, tw_start=3600.0, tw_end=10800.0, coords=coords[2]),
-            Customer(id=3, demand_kg=30.0, service_time_s=180.0, tw_start=0.0, tw_end=3600.0, coords=coords[3]),
+            Customer(
+                id=1,
+                demand_kg=50.0,
+                service_time_s=300.0,
+                tw_start=0.0,
+                tw_end=7200.0,
+                coords=coords[1],
+            ),
+            Customer(
+                id=2,
+                demand_kg=80.0,
+                service_time_s=600.0,
+                tw_start=3600.0,
+                tw_end=10800.0,
+                coords=coords[2],
+            ),
+            Customer(
+                id=3,
+                demand_kg=30.0,
+                service_time_s=180.0,
+                tw_start=0.0,
+                tw_end=3600.0,
+                coords=coords[3],
+            ),
         ),
         stations=(Station(id=4, coords=coords[4], power_kw=50.0),),
-        vehicles=(Vehicle(id=0, capacity_kwh=50.0, payload_max_kg=500.0,
-                          soc_min_frac=0.1, soc_max_frac=0.9,
-                          soc_init_frac=0.9, soc_end_frac=0.15),),
+        vehicles=(
+            Vehicle(
+                id=0,
+                capacity_kwh=50.0,
+                payload_max_kg=500.0,
+                soc_min_frac=0.1,
+                soc_max_frac=0.9,
+                soc_init_frac=0.9,
+                soc_end_frac=0.15,
+            ),
+        ),
         distance_m=dist,
         duration_s=dur,
         elevation_m=elev,
@@ -373,7 +408,6 @@ def small_instance(tmp_path):
 
 
 class TestInstanceRoundTrip:
-
     def test_full_roundtrip(self, small_instance, tmp_path):
         path = tmp_path / "test_instance.json"
         small_instance.to_json(path)
@@ -422,25 +456,30 @@ class TestInstanceRoundTrip:
 # OCM merge dedup
 # ======================================================================== #
 
-from evrp.data.ocm import merge_stations
-
 
 class TestOCMMerge:
-
     @staticmethod
     def _make_station(lat, lon, power_kw=50.0, source="ocm"):
         return {
-            "source": source, "id": 1, "name": f"s_{lat}",
-            "lat": lat, "lon": lon,
+            "source": source,
+            "id": 1,
+            "name": f"s_{lat}",
+            "lat": lat,
+            "lon": lon,
             "operator_id": None,
             "connections": [{"type": "CCS", "power_kw": power_kw, "quantity": 1}],
-            "max_power_kw": power_kw, "n_bays": 1,
+            "max_power_kw": power_kw,
+            "n_bays": 1,
         }
 
     def test_merge_30m_same_site(self):
         """Two stations 12 m apart → merged, OCM power wins."""
         ocm = [self._make_station(12.97, 77.59, power_kw=150.0, source="ocm")]
-        osm = [self._make_station(12.97 + 0.0001, 77.59 + 0.0001, power_kw=22.0, source="osm")]
+        osm = [
+            self._make_station(
+                12.97 + 0.0001, 77.59 + 0.0001, power_kw=22.0, source="osm"
+            )
+        ]
         merged, counts = merge_stations(ocm, osm, merge_distance_m=50.0)
         assert len(merged) == 1
         assert merged[0]["max_power_kw"] == 150.0
@@ -459,19 +498,23 @@ class TestOCMMerge:
 # Elevation
 # ======================================================================== #
 
-from unittest.mock import patch, MagicMock
-from evrp.data.elevation import compute_elevation, _moving_average, _sample_points
-
 
 class FakeRaster:
     """Fake raster that returns elevation = lat * 1000."""
 
     class MockSrc:
         shape = (10, 10)
-        read = lambda self, _: np.ones((10, 10), dtype=float) * 100.0
+
+        def read(self, _):
+            return np.ones((10, 10), dtype=float) * 100.0
+
         transform = type("T", (), {"__getitem__": lambda s, k: (k, k)})()
-        def __enter__(self): return self
-        def __exit__(self, *a): pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            pass
 
     def __init__(self, *tiles):
         self._tiles = tiles
@@ -484,7 +527,6 @@ class FakeRaster:
 
 
 class TestElevation:
-
     def _make_coords(self, n=5):
         return [LatLon(float(i), float(i)) for i in range(n)]
 
@@ -516,7 +558,10 @@ class TestElevation:
 
         fake_rasterio = MagicMock()
         fake_rasterio.open.return_value = fake_src
-        fake_rasterio.transform.rowcol = lambda t, lon, lat: (int(lat) % 10, int(lon) % 10)
+        fake_rasterio.transform.rowcol = lambda t, lon, lat: (
+            int(lat) % 10,
+            int(lon) % 10,
+        )
         return fake_rasterio
 
     def test_node_delta_returns_vector(self, tmp_path):
@@ -527,9 +572,15 @@ class TestElevation:
 
         fake_rasterio = self._mock_rasterio()
         # Bounds must match filename convention: N10E010 = (lon=10, lat=10, 11, 11)
-        fake_rasterio.open.return_value.bounds = type("B", (), {"left": 10, "bottom": 10, "right": 11, "top": 11})()
-        with patch.dict("sys.modules", {"rasterio": fake_rasterio, "rasterio.sample": MagicMock()}):
-            elev, delta = compute_elevation(self._make_coords(5), mode="node_delta", dem_dir=fake_dir)
+        fake_rasterio.open.return_value.bounds = type(
+            "B", (), {"left": 10, "bottom": 10, "right": 11, "top": 11}
+        )()
+        with patch.dict(
+            "sys.modules", {"rasterio": fake_rasterio, "rasterio.sample": MagicMock()}
+        ):
+            elev, delta = compute_elevation(
+                self._make_coords(5), mode="node_delta", dem_dir=fake_dir
+            )
 
         assert delta is None
         assert len(elev) == 5
@@ -542,9 +593,15 @@ class TestElevation:
         (fake_dir / "N10E010.hgt").touch()
 
         fake_rasterio = self._mock_rasterio()
-        fake_rasterio.open.return_value.bounds = type("B", (), {"left": 10, "bottom": 10, "right": 11, "top": 11})()
-        with patch.dict("sys.modules", {"rasterio": fake_rasterio, "rasterio.sample": MagicMock()}):
-            elev, delta = compute_elevation(self._make_coords(5), mode="profile", dem_dir=fake_dir)
+        fake_rasterio.open.return_value.bounds = type(
+            "B", (), {"left": 10, "bottom": 10, "right": 11, "top": 11}
+        )()
+        with patch.dict(
+            "sys.modules", {"rasterio": fake_rasterio, "rasterio.sample": MagicMock()}
+        ):
+            elev, delta = compute_elevation(
+                self._make_coords(5), mode="profile", dem_dir=fake_dir
+            )
 
         assert delta is not None
         assert delta.shape == (5, 5)
@@ -557,7 +614,6 @@ class TestElevation:
 
 
 class TestFeasibility:
-
     def _make_instance(self, dist_matrix):
         n = dist_matrix.shape[0]
         coords = [LatLon(float(i), float(i)) for i in range(n)]
@@ -566,14 +622,28 @@ class TestFeasibility:
             metadata={"seed": 1, "name": "test", "bbox": {"name": "test"}},
             depot=Depot(coords=coords[0], tw_start_s=0.0, tw_end_s=28800.0),
             customers=tuple(
-                Customer(id=i+1, demand_kg=50.0, service_time_s=300.0,
-                         tw_start=0.0, tw_end=7200.0, coords=coords[i+1])
+                Customer(
+                    id=i + 1,
+                    demand_kg=50.0,
+                    service_time_s=300.0,
+                    tw_start=0.0,
+                    tw_end=7200.0,
+                    coords=coords[i + 1],
+                )
                 for i in range(n - 2)
             ),
             stations=(Station(id=n, coords=coords[-1], power_kw=50.0),),
-            vehicles=(Vehicle(id=0, capacity_kwh=50.0, payload_max_kg=500.0,
-                              soc_min_frac=0.1, soc_max_frac=0.9,
-                              soc_init_frac=0.9, soc_end_frac=0.15),),
+            vehicles=(
+                Vehicle(
+                    id=0,
+                    capacity_kwh=50.0,
+                    payload_max_kg=500.0,
+                    soc_min_frac=0.1,
+                    soc_max_frac=0.9,
+                    soc_init_frac=0.9,
+                    soc_end_frac=0.15,
+                ),
+            ),
             distance_m=dist_matrix,
             duration_s=dist_matrix.copy(),
             elevation_m=elev,
@@ -609,8 +679,8 @@ class TestFeasibility:
         np.fill_diagonal(dist, 0.0)
         dist[0, 2] = 150000.0  # depot → c2: 150 km (within 200 km range)
         dist[2, 0] = 300000.0  # c2 → depot: 300 km (too far for direct return)
-        dist[2, 4] = 10000.0   # c2 → station: 10 km
-        dist[4, 0] = 10000.0   # station → depot: 10 km
+        dist[2, 4] = 10000.0  # c2 → station: 10 km
+        dist[4, 0] = 10000.0  # station → depot: 10 km
         # Vehicle range: 50 kWh / 0.25 = 200 km
         inst = self._make_instance(dist)
         stats = _check_feasibility(inst, inst.vehicles[0])
@@ -621,17 +691,18 @@ class TestFeasibility:
 # Customers — reproducibility (no network)
 # ======================================================================== #
 
-from unittest.mock import patch
-from evrp.data.customers import sample_customers
-
 
 class TestCustomers:
-
     def test_reproducible_under_seed(self, tmp_path, monkeypatch):
         """Same seed → identical customer coords and IDs."""
         fake_response = {
             "elements": [
-                {"type": "node", "id": i, "lat": 12.97 + i * 0.001, "lon": 77.59 + i * 0.001}
+                {
+                    "type": "node",
+                    "id": i,
+                    "lat": 12.97 + i * 0.001,
+                    "lon": 77.59 + i * 0.001,
+                }
                 for i in range(50)
             ]
         }
@@ -645,7 +716,9 @@ class TestCustomers:
         def fake_snap(lat, lon, osrm_base):
             return 0.0
 
-        monkeypatch.setattr("evrp.data.customers._query_overpass", staticmethod(fake_query))
+        monkeypatch.setattr(
+            "evrp.data.customers._query_overpass", staticmethod(fake_query)
+        )
         monkeypatch.setattr("evrp.data.customers._snap", staticmethod(fake_snap))
 
         customers1, _ = sample_customers("12.90,77.50,13.05,77.70", n=5, seed=42)
@@ -660,14 +733,23 @@ class TestCustomers:
     def test_demand_in_range(self, tmp_path, monkeypatch):
         fake_response = {
             "elements": [
-                {"type": "node", "id": i, "lat": 12.97 + i * 0.001, "lon": 77.59 + i * 0.001}
+                {
+                    "type": "node",
+                    "id": i,
+                    "lat": 12.97 + i * 0.001,
+                    "lon": 77.59 + i * 0.001,
+                }
                 for i in range(20)
             ]
         }
 
-        monkeypatch.setattr("evrp.data.customers._query_overpass",
-                            staticmethod(lambda b, u: fake_response["elements"]))
-        monkeypatch.setattr("evrp.data.customers._snap", staticmethod(lambda lat, lon, b: 0.0))
+        monkeypatch.setattr(
+            "evrp.data.customers._query_overpass",
+            staticmethod(lambda b, u: fake_response["elements"]),
+        )
+        monkeypatch.setattr(
+            "evrp.data.customers._snap", staticmethod(lambda lat, lon, b: 0.0)
+        )
 
         customers, _ = sample_customers("12.90,77.50,13.05,77.70", n=10, seed=99)
         for c in customers:
@@ -679,11 +761,8 @@ class TestCustomers:
 # BBox model
 # ======================================================================== #
 
-from evrp.config import BBoxConfig
-
 
 class TestBBox:
-
     def test_valid_bbox(self):
         b = BBoxConfig(min_lat=12.9, min_lon=77.5, max_lat=13.0, max_lon=77.7)
         assert b.min_lat == 12.9
@@ -701,6 +780,7 @@ class TestBBox:
 # Customer sampling determinism
 # ======================================================================== #
 
+
 class TestCustomerDeterminism:
     """Two calls with the same seed produce identical customers and stats."""
 
@@ -709,13 +789,15 @@ class TestCustomerDeterminism:
         for i in range(n_nodes):
             lat = 12.80 + (i % 10) * 0.01
             lon = 77.50 + (i // 10) * 0.02
-            nodes.append({
-                "type": "node",
-                "id": 1000 + i,
-                "lat": lat,
-                "lon": lon,
-                "tags": {"amenity": "cafe", "name": f"Cafe {i}"},
-            })
+            nodes.append(
+                {
+                    "type": "node",
+                    "id": 1000 + i,
+                    "lat": lat,
+                    "lon": lon,
+                    "tags": {"amenity": "cafe", "name": f"Cafe {i}"},
+                }
+            )
         return nodes
 
     def test_deterministic_sampling(self, monkeypatch):
@@ -739,11 +821,15 @@ class TestCustomerDeterminism:
         # Run twice — same seed → identical customers.
         cust1, stats1 = sample_customers(
             bbox_str="12.75,77.35,13.20,77.85",
-            n=10, seed=42, osrm_base="http://localhost:5000",
+            n=10,
+            seed=42,
+            osrm_base="http://localhost:5000",
         )
         cust2, stats2 = sample_customers(
             bbox_str="12.75,77.35,13.20,77.85",
-            n=10, seed=42, osrm_base="http://localhost:5000",
+            n=10,
+            seed=42,
+            osrm_base="http://localhost:5000",
         )
 
         assert len(cust1) == 10
@@ -757,27 +843,29 @@ class TestCustomerDeterminism:
 # Integration tests (deselected by default)
 # ======================================================================== #
 
+
 @pytest.mark.integration
 class TestIntegrationNew:
-
     def test_ocm_fetch(self):
         import os
+
         if not os.environ.get("OCM_API_KEY"):
             pytest.skip("Requires OCM_API_KEY in environment")
         from evrp.data.ocm import OCMProvider
+
         provider = OCMProvider()
-        stations = provider.get_bbox(
-            bbox=(77.35, 12.75, 77.85, 13.20)
-        )
+        stations = provider.get_bbox(bbox=(77.35, 12.75, 77.85, 13.20))
         assert len(stations) > 0
 
     def test_osm_sample_customers(self):
         import urllib.request
+
         try:
             urllib.request.urlopen("http://127.0.0.1:5000", timeout=2)
         except OSError:
             pytest.skip("Requires OSRM running and network access")
         from evrp.data.customers import sample_customers_osm
+
         pts = sample_customers_osm(
             bbox=(77.35, 12.75, 77.85, 13.20),
             n=10,
@@ -790,3 +878,26 @@ class TestIntegrationNew:
 
     def test_build_bengaluru(self):
         pytest.skip("Requires OSRM running, OCM_API_KEY, and OSRM")
+
+
+class TestProjectRootResolver:
+    def test_resolves_to_ecd_tsp(self):
+        from evrp.paths import project_root
+
+        assert project_root().name == "ECD-TSP"
+
+    def test_src_dir_exists(self):
+        from evrp.paths import project_root
+
+        assert (project_root() / "src").exists()
+
+    def test_package_resolver_fails(self):
+        """Naive parent.parent.parent from src/evrp/data/... points at src/.
+        A resolver that stops there would lack pyproject.toml and a data/ dir."""
+        import evrp.data.cache as cache_mod
+
+        naive = Path(cache_mod.__file__).resolve().parent.parent.parent
+        assert naive.name != "ECD-TSP", "Naive resolver shouldn't resolve to repo root"
+        assert not (naive / "pyproject.toml").exists(), (
+            f"Naive resolver at {naive} shouldn't find pyproject.toml"
+        )

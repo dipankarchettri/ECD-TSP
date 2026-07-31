@@ -1,4 +1,5 @@
 """Re-optimisation scope policies. Stub."""
+
 from __future__ import annotations
 
 from evrp.domain.interfaces import FleetState, ReoptimisationPolicy

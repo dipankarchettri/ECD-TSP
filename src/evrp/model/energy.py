@@ -16,6 +16,7 @@ you are measuring calibration error, not model fidelity.  Calibrate first,
 then any remaining difference is attributable to *structure* — which is what
 RQ3 is actually asking about.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -32,7 +33,10 @@ J_PER_KWH = 3.6e6
 
 class EnergyModel(Protocol):
     def arc_energy(
-        self, arc: Arc, payload_kg: float, temp_c: float,
+        self,
+        arc: Arc,
+        payload_kg: float,
+        temp_c: float,
     ) -> float:
         """kWh drawn from the battery. May be negative on a net-downhill arc."""
 
@@ -65,8 +69,9 @@ class ConstantRateModel:
 
     rate_kwh_per_km: float = 0.15
 
-    def arc_energy(self, arc: Arc, payload_kg: float = 0.0,
-                   temp_c: float = 22.0) -> float:
+    def arc_energy(
+        self, arc: Arc, payload_kg: float = 0.0, temp_c: float = 22.0
+    ) -> float:
         return self.rate_kwh_per_km * arc.distance_m / 1000.0
 
 
@@ -78,7 +83,10 @@ class PhysicsModel:
         self.params = self.params or VehicleParams()
 
     def arc_energy(
-        self, arc: Arc, payload_kg: float = 0.0, temp_c: float = 22.0,
+        self,
+        arc: Arc,
+        payload_kg: float = 0.0,
+        temp_c: float = 22.0,
     ) -> float:
         p = self.params
         if arc.distance_m <= 0 or arc.duration_s <= 0:
@@ -109,7 +117,9 @@ class PhysicsModel:
         return (e_batt + e_aux) / J_PER_KWH
 
     def linearise_in_payload(
-        self, arc: Arc, temp_c: float = 22.0,
+        self,
+        arc: Arc,
+        temp_c: float = 22.0,
     ) -> tuple[float, float]:
         """Return (e0, gamma) such that e(payload) ~= e0 + gamma * payload.
 
@@ -123,7 +133,10 @@ class PhysicsModel:
 
 
 def calibrate_constant_rate(
-    physics: PhysicsModel, arcs, payload_kg: float = 300.0, temp_c: float = 22.0,
+    physics: PhysicsModel,
+    arcs,
+    payload_kg: float = 300.0,
+    temp_c: float = 22.0,
 ) -> float:
     """Fit constant-rate kWh/km to physics model over a set of arcs."""
     total_kwh = sum(physics.arc_energy(a, payload_kg, temp_c) for a in arcs)
@@ -133,13 +146,10 @@ def calibrate_constant_rate(
 
 def route_energy(model: EnergyModel, arcs, payloads, temp_c=22.0) -> np.ndarray:
     """Vectorised helper: arcs is an iterable of Arc objects."""
-    return np.array([
-        model.arc_energy(a, pl, temp_c) for a, pl in zip(arcs, payloads)
-    ])
+    return np.array([model.arc_energy(a, pl, temp_c) for a, pl in zip(arcs, payloads)])
 
 
 if __name__ == "__main__":
-
     naive = ConstantRateModel(0.15)
     phys = PhysicsModel()
 
@@ -161,8 +171,11 @@ if __name__ == "__main__":
 
     rng = np.random.default_rng(7)
     from evrp.domain.entities import Arc
-    sample = [Arc(i, i + 1, float(x), float(x / 11.0), float(rng.normal(0, 0.02) * x))
-              for i, x in enumerate(rng.uniform(800, 9000, 400))]
+
+    sample = [
+        Arc(i, i + 1, float(x), float(x / 11.0), float(rng.normal(0, 0.02) * x))
+        for i, x in enumerate(rng.uniform(800, 9000, 400))
+    ]
     fitted = calibrate_constant_rate(phys, sample)
     print(f"\nCalibrated constant rate over 400 synthetic arcs: {fitted:.4f} kWh/km")
     print("  (compare against the textbook 0.15 — calibrate before you compare models)")

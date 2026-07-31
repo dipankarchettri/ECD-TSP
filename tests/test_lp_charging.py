@@ -1,4 +1,5 @@
 """Tests for the LP charging solver — hand-computed cases, edge cases, determinism."""
+
 from __future__ import annotations
 
 import numpy as np
@@ -25,10 +26,10 @@ def _make_vehicle(capacity_kwh=25.0, soc_init_frac=0.60) -> VehicleSpec:
 def _make_nodes():
     H = 3600.0
     return [
-        Node("depot",     service_time=0,   tw_start=0,     tw_end=12 * H),
-        Node("cust_A",    service_time=600, tw_start=1 * H, tw_end=4 * H),
-        Node("cust_B",    service_time=600, tw_start=2 * H, tw_end=6 * H),
-        Node("depot_in",  service_time=0,   tw_start=0,     tw_end=12 * H),
+        Node("depot", service_time=0, tw_start=0, tw_end=12 * H),
+        Node("cust_A", service_time=600, tw_start=1 * H, tw_end=4 * H),
+        Node("cust_B", service_time=600, tw_start=2 * H, tw_end=6 * H),
+        Node("depot_in", service_time=0, tw_start=0, tw_end=12 * H),
     ]
 
 
@@ -86,9 +87,9 @@ def test_elastic_energy_shortfall():
 def test_cccv_longer_than_linear():
     H = 3600.0
     nodes = [
-        Node("depot",    service_time=0, tw_start=0, tw_end=12 * H),
-        Node("stn",      is_station=True, power_kw=7.4, price=6.5),
-        Node("cust_A",   service_time=600, tw_start=1 * H, tw_end=4 * H),
+        Node("depot", service_time=0, tw_start=0, tw_end=12 * H),
+        Node("stn", is_station=True, power_kw=7.4, price=6.5),
+        Node("cust_A", service_time=600, tw_start=1 * H, tw_end=4 * H),
         Node("depot_in", service_time=0, tw_start=0, tw_end=12 * H),
     ]
     # Charge 12 kWh — enough to go deep into the CC-CV tail (>70% SoC).
@@ -100,7 +101,11 @@ def test_cccv_longer_than_linear():
 
     linear = solve_charging_lp(nodes, arc_energy, arc_time, vehicle)
     pwl = solve_charging_pwl(
-        nodes, arc_energy, arc_time, vehicle, curve=ChargingCurve(),
+        nodes,
+        arc_energy,
+        arc_time,
+        vehicle,
+        curve=ChargingCurve(),
     )
 
     assert linear.status == "optimal"
@@ -117,11 +122,11 @@ def test_cccv_longer_than_linear():
 def test_duals_at_binding_soc_floor():
     H = 3600.0
     nodes = [
-        Node("depot",     service_time=0, tw_start=0, tw_end=12 * H),
-        Node("stn_A",     is_station=True, power_kw=7.4, price=5.0),
-        Node("cust_A",    service_time=600, tw_start=0, tw_end=12 * H),
-        Node("cust_B",    service_time=600, tw_start=0, tw_end=12 * H),
-        Node("depot_in",  service_time=0, tw_start=0, tw_end=12 * H),
+        Node("depot", service_time=0, tw_start=0, tw_end=12 * H),
+        Node("stn_A", is_station=True, power_kw=7.4, price=5.0),
+        Node("cust_A", service_time=600, tw_start=0, tw_end=12 * H),
+        Node("cust_B", service_time=600, tw_start=0, tw_end=12 * H),
+        Node("depot_in", service_time=0, tw_start=0, tw_end=12 * H),
     ]
     # 14 kWh drain per arc — after 2 arcs the battery is below soc_min and
     # even max charging at stn_A can't prevent a downstream floor hit.
@@ -181,8 +186,15 @@ def test_route_charge_kwh_position_keyed():
 
     # CostBreakdown has all required penalty fields
     cb = CostBreakdown(
-        distance=10.0, energy=5.0, time=2.0, vehicle=100.0, battery=1.0,
-        penalty_tw=0.5, penalty_soc=1.0, penalty_capacity=0.0, stability=0.0,
+        distance=10.0,
+        energy=5.0,
+        time=2.0,
+        vehicle=100.0,
+        battery=1.0,
+        penalty_tw=0.5,
+        penalty_soc=1.0,
+        penalty_capacity=0.0,
+        stability=0.0,
     )
     assert cb.penalty == 1.5
     assert abs(cb.total - 119.5) < 1e-9
@@ -197,9 +209,13 @@ def test_vehicle_spec_from_vehicle():
     from evrp.domain.entities import Vehicle
 
     v = Vehicle(
-        id=0, capacity_kwh=30.0, payload_max_kg=800.0,
-        soc_min_frac=0.15, soc_max_frac=0.85,
-        soc_init_frac=0.85, soc_end_frac=0.20,
+        id=0,
+        capacity_kwh=30.0,
+        payload_max_kg=800.0,
+        soc_min_frac=0.15,
+        soc_max_frac=0.85,
+        soc_init_frac=0.85,
+        soc_end_frac=0.20,
     )
     spec = VehicleSpec.from_vehicle(v)
     assert spec.capacity_kwh == 30.0

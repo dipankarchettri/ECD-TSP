@@ -1,4 +1,5 @@
 """Charging curve — concave piecewise-linear SoC-vs-time for CC-CV charging."""
+
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -12,6 +13,7 @@ class ChargingCurve:
     ending at (1, 1).  Default is a 3-piece CC-CV approximation: fast to 60%,
     slower to 85%, slow tail.
     """
+
     points: list[tuple[float, float]] = field(
         default_factory=lambda: [(0.0, 0.0), (0.40, 0.60), (0.70, 0.85), (1.0, 1.0)]
     )
@@ -24,7 +26,9 @@ class ChargingCurve:
     def full_time(self, capacity_kwh: float, power_kw: float) -> float:
         return 3600.0 * capacity_kwh / power_kw * self.tail_factor
 
-    def pieces(self, capacity_kwh: float, full_time_s: float) -> list[tuple[float, float]]:
+    def pieces(
+        self, capacity_kwh: float, full_time_s: float
+    ) -> list[tuple[float, float]]:
         """Yield (slope kWh/s, intercept kWh) for each linear piece."""
         pts = [(t * full_time_s, s * capacity_kwh) for t, s in self.points]
         out = []

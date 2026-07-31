@@ -3,6 +3,7 @@
 Requires ORS_API_KEY env var. Logs every call to data/raw/api_calls.log.
 Caps locations per call at 3,500 (ORS server limit).
 """
+
 from __future__ import annotations
 
 import logging
@@ -37,8 +38,7 @@ class ORSProvider(RoutingProvider):
         self.api_key = api_key or os.environ.get("ORS_API_KEY", "")
         if not self.api_key:
             raise OSError(
-                "ORS_API_KEY not set. "
-                "Get one free at openrouteservice.org/dev/#/signup"
+                "ORS_API_KEY not set. Get one free at openrouteservice.org/dev/#/signup"
             )
         self.base_url = base_url.rstrip("/")
         self._cache = MatrixCache()

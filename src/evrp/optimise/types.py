@@ -1,4 +1,5 @@
 """Solver-specific types — thin wrappers the LP/MILP needs, not domain concepts."""
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -27,6 +28,7 @@ class VehicleSpec:
 
     The LP takes a VehicleSpec.  Call VehicleSpec.from_vehicle() to create one.
     """
+
     capacity_kwh: float
     soc_min_frac: float
     soc_max_frac: float
@@ -86,14 +88,16 @@ class LPResult:
     feasible: bool
 
     def summary(self) -> str:
-        return "\n".join([
-            f"status            : {self.status}",
-            f"feasible          : {self.feasible}",
-            f"cost (with pen.)  : {self.cost:,.2f}",
-            f"cost (true)       : {self.true_cost:,.2f}",
-            f"energy purchased  : {self.energy_purchased.sum():.2f} kWh",
-            f"total charge time : {self.charge_duration.sum() / 60:.1f} min",
-            f"route end time    : {self.service_start[-1] / 3600:.2f} h",
-            f"total lateness    : {self.lateness.sum() / 60:.1f} min",
-            f"total SoC shortfall: {self.soc_shortfall.sum():.3f} kWh",
-        ])
+        return "\n".join(
+            [
+                f"status            : {self.status}",
+                f"feasible          : {self.feasible}",
+                f"cost (with pen.)  : {self.cost:,.2f}",
+                f"cost (true)       : {self.true_cost:,.2f}",
+                f"energy purchased  : {self.energy_purchased.sum():.2f} kWh",
+                f"total charge time : {self.charge_duration.sum() / 60:.1f} min",
+                f"route end time    : {self.service_start[-1] / 3600:.2f} h",
+                f"total lateness    : {self.lateness.sum() / 60:.1f} min",
+                f"total SoC shortfall: {self.soc_shortfall.sum():.3f} kWh",
+            ]
+        )

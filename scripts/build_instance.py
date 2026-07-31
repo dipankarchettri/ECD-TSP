@@ -12,6 +12,7 @@ import sys
 from pathlib import Path
 
 from evrp.data.instance_builder import build_instance, save_instance
+from evrp.paths import data_instances_dir
 from evrp.viz.map_plot import render_map
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
@@ -28,7 +29,8 @@ def main() -> int:
     args = ap.parse_args()
 
     instance = build_instance(args.config, provider=args.provider, elevation=not args.no_elevation)
-    path = save_instance(instance, "data/instances")
+    out_dir = data_instances_dir()
+    path = save_instance(instance, out_dir)
     logger.info("Instance filename: %s", path.name)
 
     html_path = path.parent / f"{path.stem}_map.html"

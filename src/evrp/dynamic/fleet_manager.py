@@ -1,4 +1,5 @@
 """Fleet state manager. Stub — the invariants from docs/02 §2.6 go here."""
+
 from __future__ import annotations
 
 from evrp.domain.state import FleetState

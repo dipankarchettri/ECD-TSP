@@ -4,6 +4,7 @@ Cache key = hash of ordered coordinate list + provider/profile + version.
 Order matters: [A,B,C] and [C,B,A] produce different keys.
 Sidecar JSON stores the coordinate list for collision detection on load.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -14,6 +15,8 @@ from pathlib import Path
 
 import numpy as np
 
+from evrp.paths import data_cache_dir
+
 logger = logging.getLogger(__name__)
 
 CACHE_VERSION = "v6"
@@ -23,7 +26,7 @@ _GEOMETRY_DIR = "geometry"
 
 
 def _data_cache_dir() -> Path:
-    return Path(__file__).resolve().parent.parent.parent / "data" / "cache"
+    return data_cache_dir()
 
 
 def _make_key(coords: list, provider_profile: str) -> str:
@@ -72,7 +75,9 @@ class MatrixCache:
                 distance = data["distance"].copy()
                 duration = data["duration"].copy()
             sidecar = json.loads(sidecar_path.read_text())
-            stored = [(c[0], c[1]) for c in sidecar["coords"]]
+            stored = [
+                (round(c[0], 6), round(c[1], 6)) for c in sidecar["coords"]
+            ]
             expected = [(round(c.lat, 6), round(c.lon, 6)) for c in coords]
             if stored != expected:
                 raise ValueError(
@@ -88,8 +93,11 @@ class MatrixCache:
             return None
 
     def put(
-        self, key: str, distance: np.ndarray,
-        duration: np.ndarray, coords: list,
+        self,
+        key: str,
+        distance: np.ndarray,
+        duration: np.ndarray,
+        coords: list,
     ) -> None:
         if distance.shape != duration.shape:
             raise ValueError("distance and duration must have the same shape")

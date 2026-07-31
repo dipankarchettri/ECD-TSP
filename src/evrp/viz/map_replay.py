@@ -1,4 +1,5 @@
 """Folium map replay. Stub."""
+
 from __future__ import annotations
 
 

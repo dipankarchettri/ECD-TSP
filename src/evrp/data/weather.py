@@ -1,21 +1,24 @@
 """Weather data — Open-Meteo ARCHIVE endpoint, not forecast.
 
-  Hourly temperature for specific historical dates, cached to parquet for reproducibility.
-  Forecast data changes, so never use it for experiments.
+Hourly temperature for specific historical dates, cached to parquet for reproducibility.
+Forecast data changes, so never use it for experiments.
 """
+
 from __future__ import annotations
 
 import logging
-from datetime import date, timedelta
-from pathlib import Path
+from datetime import date
 
 import pandas as pd
 import requests
 
+from evrp.paths import data_raw_dir
+
 logger = logging.getLogger(__name__)
 
 _ARCHIVE_URL = "https://archive-api.open-meteo.com/v1/archive"
-_CACHE_DIR = Path(__file__).resolve().parent.parent.parent / "data" / "raw" / "weather"
+
+_CACHE_DIR = data_raw_dir() / "weather"
 _UA = "EVRP-Dissertation/1.0 (academic research)"
 
 
@@ -46,7 +49,9 @@ def fetch_temperature(
     if isinstance(end_date, date):
         end_date = end_date.isoformat()
 
-    cache_path = _CACHE_DIR / f"temp_{lat:.4f}_{lon:.4f}_{start_date}_{end_date}.parquet"
+    cache_path = (
+        _CACHE_DIR / f"temp_{lat:.4f}_{lon:.4f}_{start_date}_{end_date}.parquet"
+    )
     if cache and cache_path.exists():
         logger.info("Using cached temperature: %s", cache_path)
         df = pd.read_parquet(cache_path)

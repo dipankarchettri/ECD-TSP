@@ -1,4 +1,5 @@
 """GA local search — 2-opt*, Or-opt, relocate. Stub."""
+
 from __future__ import annotations
 
 

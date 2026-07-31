@@ -21,6 +21,7 @@ Key features
 Solver: scipy.optimize.linprog with the HiGHS backend (linear);
         scipy.optimize.milp for the SOS2 MILP (CC-CV).
 """
+
 from __future__ import annotations
 
 import numpy as np
@@ -66,8 +67,14 @@ def solve_charging_lp(
 
     if charging_model == "pwl":
         return solve_charging_pwl(
-            nodes, arc_energy, arc_time, vehicle,
-            weights, start_time, soc_init, curve,
+            nodes,
+            arc_energy,
+            arc_time,
+            vehicle,
+            weights,
+            start_time,
+            soc_init,
+            curve,
         )
 
     nvar = 6 * N
@@ -103,7 +110,7 @@ def solve_charging_lp(
         if nd.is_station and nd.power_kw > 0:
             row = np.zeros(nvar)
             row[D + i] = 1.0
-            row[Z + i] = -3600.0 / nd.power_kw     # kWh -> seconds
+            row[Z + i] = -3600.0 / nd.power_kw  # kWh -> seconds
             A_eq.append(row)
             b_eq.append(0.0)
 
@@ -162,7 +169,9 @@ def solve_charging_lp(
         # NOTE: the lower bound is NEGATIVE on purpose.  If y were bounded below
         # by 0 the model would be plain infeasible on an energy-short route and
         # the elastic slack could never report *how* short it is.
-        bounds.append((soc0, soc0) if i == 0 else (-vehicle.capacity_kwh, vehicle.soc_max))
+        bounds.append(
+            (soc0, soc0) if i == 0 else (-vehicle.capacity_kwh, vehicle.soc_max)
+        )
     for nd in nodes:
         bounds.append((0.0, vehicle.soc_max) if nd.is_station else (0.0, 0.0))
     for i in range(N):
@@ -300,23 +309,37 @@ def solve_charging_pwl(
         ub.append(hi)
 
     for i in range(N - 1):
-        r = np.zeros(nvar); r[Y + i + 1] = 1; r[Y + i] = -1; r[Z + i] = -1
+        r = np.zeros(nvar)
+        r[Y + i + 1] = 1
+        r[Y + i] = -1
+        r[Z + i] = -1
         add(r, -arc_energy[i], -arc_energy[i])
         r = np.zeros(nvar)
-        r[T + i] = 1; r[D + i] = 1; r[T + i + 1] = -1
+        r[T + i] = 1
+        r[D + i] = 1
+        r[T + i + 1] = -1
         add(r, -np.inf, -(nodes[i].service_time + arc_time[i]))
 
     for i, nd in enumerate(nodes):
-        r = np.zeros(nvar); r[T + i] = 1
+        r = np.zeros(nvar)
+        r[T + i] = 1
         add(r, nd.tw_start, np.inf)
-        r = np.zeros(nvar); r[T + i] = 1; r[LAT + i] = -1
+        r = np.zeros(nvar)
+        r[T + i] = 1
+        r[LAT + i] = -1
         add(r, -np.inf, nd.tw_end)
-        r = np.zeros(nvar); r[Y + i] = 1; r[ZET + i] = 1
+        r = np.zeros(nvar)
+        r[Y + i] = 1
+        r[ZET + i] = 1
         add(r, vehicle.soc_min, np.inf)
-        r = np.zeros(nvar); r[Y + i] = 1; r[Z + i] = 1
+        r = np.zeros(nvar)
+        r[Y + i] = 1
+        r[Z + i] = 1
         add(r, -np.inf, vehicle.soc_max)
 
-    r = np.zeros(nvar); r[Y + N - 1] = 1; r[ZET + N - 1] = 1
+    r = np.zeros(nvar)
+    r[Y + N - 1] = 1
+    r[ZET + N - 1] = 1
     add(r, vehicle.soc_end, np.inf)
 
     S_frac = np.array([s for _, s in curve.points])
@@ -330,17 +353,21 @@ def solve_charging_pwl(
         Phi = T_frac * full_time
 
         for LAM, U, soc_expr in ((LA, UA, "arr"), (LD, UD, "dep")):
-            r = np.zeros(nvar); r[LAM : LAM + B] = 1.0
+            r = np.zeros(nvar)
+            r[LAM : LAM + B] = 1.0
             add(r, 1.0, 1.0)
-            r = np.zeros(nvar); r[LAM : LAM + B] = S_abs
+            r = np.zeros(nvar)
+            r[LAM : LAM + B] = S_abs
             r[Y + i] = -1.0
             if soc_expr == "dep":
                 r[Z + i] = -1.0
             add(r, 0.0, 0.0)
-            r = np.zeros(nvar); r[U : U + B - 1] = 1.0
+            r = np.zeros(nvar)
+            r[U : U + B - 1] = 1.0
             add(r, 1.0, 1.0)
             for k in range(B):
-                r = np.zeros(nvar); r[LAM + k] = 1.0
+                r = np.zeros(nvar)
+                r[LAM + k] = 1.0
                 if k > 0:
                     r[U + k - 1] = -1.0
                 if k < B - 1:
@@ -384,9 +411,12 @@ def solve_charging_pwl(
     )
     if not res.success:
         return LPResult(
-            "infeasible", np.inf, np.inf,
+            "infeasible",
+            np.inf,
+            np.inf,
             *(np.zeros(N) for _ in range(6)),
-            np.zeros(N), False,
+            np.zeros(N),
+            False,
         )
 
     x = res.x
@@ -434,7 +464,8 @@ def solve_with_tou(
     for _ in range(max_iter):
         priced = [
             Node(**{**n.__dict__, "price": tariff(n.name, est_times[i])})
-            if n.is_station else n
+            if n.is_station
+            else n
             for i, n in enumerate(nodes)
         ]
         result = solve_charging_lp(priced, arc_energy, arc_time, vehicle, **kwargs)
@@ -463,13 +494,13 @@ def _demo() -> None:
     )
 
     nodes = [
-        Node("depot",    service_time=0,   tw_start=0,     tw_end=12 * H),
-        Node("cust_A",   service_time=600, tw_start=1 * H, tw_end=4 * H),
-        Node("stn_AC",   is_station=True,  power_kw=7.4,   price=6.5),
-        Node("cust_B",   service_time=600, tw_start=2 * H, tw_end=6 * H),
-        Node("stn_DC",   is_station=True,  power_kw=50.0,  price=14.0),
-        Node("cust_C",   service_time=900, tw_start=4 * H, tw_end=8 * H),
-        Node("depot_in", service_time=0,   tw_start=0,     tw_end=12 * H),
+        Node("depot", service_time=0, tw_start=0, tw_end=12 * H),
+        Node("cust_A", service_time=600, tw_start=1 * H, tw_end=4 * H),
+        Node("stn_AC", is_station=True, power_kw=7.4, price=6.5),
+        Node("cust_B", service_time=600, tw_start=2 * H, tw_end=6 * H),
+        Node("stn_DC", is_station=True, power_kw=50.0, price=14.0),
+        Node("cust_C", service_time=900, tw_start=4 * H, tw_end=8 * H),
+        Node("depot_in", service_time=0, tw_start=0, tw_end=12 * H),
     ]
     arc_energy = np.array([3.2, 2.4, 2.8, 1.9, 4.1, 3.6])
     arc_time = np.array([1500, 900, 1100, 700, 1600, 1400.0])
@@ -480,7 +511,7 @@ def _demo() -> None:
         for i, nd in enumerate(ns):
             print(
                 f"  {nd.name:<10} {r.soc_arrival[i]:9.2f} {r.energy_purchased[i]:9.2f} "
-                f"{r.charge_duration[i]/60:11.1f} {r.service_start[i]/3600:9.2f} "
+                f"{r.charge_duration[i] / 60:11.1f} {r.service_start[i] / 3600:9.2f} "
                 f"{r.lambda_soc[i]:8.2f}"
             )
 
@@ -529,6 +560,7 @@ def _demo() -> None:
 
 if __name__ == "__main__":
     import argparse
+
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--demo", action="store_true", help="run the worked example")
     args = p.parse_args()

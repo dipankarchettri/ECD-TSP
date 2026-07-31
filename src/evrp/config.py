@@ -1,4 +1,5 @@
 """Config loading with pydantic — a typo is a startup error, not a silent default."""
+
 from __future__ import annotations
 
 from pathlib import Path
