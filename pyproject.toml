@@ -1,0 +1,51 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "evrp-dynamic"
+version = "0.1.0"
+description = "Dynamic EV Routing Problem with Time Windows and Partial Recharging"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+
+dependencies = [
+    "numpy>=1.26",
+    "scipy>=1.11",
+    "pandas>=2.1",
+    "pyarrow>=14.0",
+    "highspy>=1.7",
+    "pydantic>=2.5",
+    "pyyaml>=6.0",
+    "joblib>=1.3",
+    "matplotlib>=3.8",
+    "pytest>=8.0",
+    "ruff>=0.3",
+]
+
+[project.optional-dependencies]
+tuning = ["optuna>=3.5"]
+viz = ["folium>=0.15", "streamlit>=1.30"]
+data = ["requests>=2.31", "osmnx>=1.9", "polyline>=2.0"]
+perf = ["numba>=0.59"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 88
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP"]
+
+[tool.ruff.lint.per-file-ignores]
+"src/evrp/optimise/lp_charging.py" = ["E501", "E702"]
+"src/evrp/model/charging.py" = ["E501"]
+"src/evrp/rng.py" = ["E501"]
+"src/evrp/data/osrm.py" = ["E501"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/evrp"]

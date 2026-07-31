@@ -4,13 +4,27 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 *.egg-info/
-data/*
-!data/instances/
-!data/instances/*
-results/
-*.osm.pbf
-*.osrm*
+dist/
+build/
+.eggs/
+.idea/
+.vscode/
+*.swp
 .env
 CLAUDE.local.md
 .DS_Store
 .ipynb_checkpoints/
+.uv/
+
+# Raw data is immutable and date-stamped — never in git
+data/raw/
+
+# Generated instances and results
+data/instances/
+results/
+notebooks/
+
+# Large binary extracts
+*.parquet
+*.pbf
+*.osrm*

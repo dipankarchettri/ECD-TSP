@@ -29,9 +29,10 @@ work, and the CC-CV charging model needs SOS2 binaries (see `docs/03` §3.5).
 ## Commands
 
 ```bash
-pytest -q                       # full suite
+pip install -e ".[perf,viz,data]"   # first-time setup
+pytest -q                            # full suite
 pytest tests/test_lp_charging.py -q
-ruff check src tests            # lint
+ruff check src tests                 # lint
 python scripts/run_static.py --config configs/experiment/<name>.yaml
 python scripts/run_dynamic.py  --config configs/experiment/<name>.yaml
 ```

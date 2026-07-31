@@ -1,0 +1,50 @@
+"""Fleet state — the executed / committed / planned three-way split."""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from enum import StrEnum
+
+from evrp.domain.entities import LatLon
+
+
+class VehicleStatus(StrEnum):
+    IDLE = "IDLE"
+    IN_TRANSIT = "IN_TRANSIT"
+    SERVING = "SERVING"
+    CHARGING = "CHARGING"
+    BROKEN = "BROKEN"
+
+
+class StationStatus(StrEnum):
+    AVAILABLE = "AVAILABLE"
+    OUT_OF_SERVICE = "OUT_OF_SERVICE"
+
+
+@dataclass
+class VehicleState:
+    """Per-vehicle state inside the rolling horizon.
+
+    Invariants (asserted on every commit, docs/02 §2.6):
+      1. executed is a prefix of the previous plan and never shrinks.
+      2. Every customer appears in exactly one of: some vehicle's
+         executed ∪ committed ∪ planned, or pending_requests, or unserved.
+      3. soc_kwh ∈ [soc_min, soc_max] at every node of every executed prefix.
+      4. No node in committed changes vehicle or position across re-optimisation.
+    """
+    vehicle_id: int
+    status: VehicleStatus = VehicleStatus.IDLE
+    position: LatLon | None = None
+    soc_kwh: float = 0.0
+    payload_kg: float = 0.0
+    executed: list[int] = field(default_factory=list)
+    committed: list[int] = field(default_factory=list)
+    planned: list[int] = field(default_factory=list)
+
+
+@dataclass
+class FleetState:
+    """Snapshot of the entire fleet at a clock time."""
+    clock: float
+    vehicles: dict[int, VehicleState] = field(default_factory=dict)
+    pending_requests: list = field(default_factory=list)
+    station_status: dict[int, StationStatus] = field(default_factory=dict)

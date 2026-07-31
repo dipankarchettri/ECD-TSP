@@ -1,0 +1,4 @@
+# Experiment config stub.
+ga:
+  population_size: 50
+  generations: 100

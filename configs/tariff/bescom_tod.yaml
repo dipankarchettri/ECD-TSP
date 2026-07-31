@@ -1,0 +1,13 @@
+# Time-of-use tariff: BESCOM-style slabs (provisional rates in INR/kWh).
+
+tariff:
+  periods:
+    - start_s: 0
+      end_s: 21600       # 00:00–06:00
+      price_per_kwh: 5.0
+    - start_s: 21600
+      end_s: 79200       # 06:00–22:00
+      price_per_kwh: 6.5
+    - start_s: 79200
+      end_s: 86400       # 22:00–24:00
+      price_per_kwh: 8.0

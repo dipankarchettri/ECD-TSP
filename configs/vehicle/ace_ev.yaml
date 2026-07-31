@@ -1,0 +1,22 @@
+# Vehicle profile: Tata Ace EV class light commercial vehicle.
+# Override vehicle.* from configs/default.yaml.
+
+vehicle:
+  id: 0
+  capacity_kwh: 25.0
+  soc_min_frac: 0.10
+  soc_max_frac: 0.90
+  soc_init_frac: 0.90
+  soc_end_frac: 0.15
+  payload_max_kg: 600.0
+  mass_curb_kg: 1600.0
+  rolling_resistance: 0.010
+  drag_coefficient: 0.36
+  frontal_area_m2: 3.20
+  eta_drivetrain: 0.90
+  eta_inverter: 0.95
+  eta_regen: 0.60
+  aux_power_kw: 0.50
+  hvac_kw_per_degc: 0.12
+  comfort_temp_c: 22.0
+  regen_power_max_kw: 40.0

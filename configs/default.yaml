@@ -1,0 +1,53 @@
+# Default parameters — every number traceable to a file.
+# Override selectively with experiment configs.
+
+vehicle:
+  id: 0
+  capacity_kwh: 25.0
+  soc_min_frac: 0.10
+  soc_max_frac: 0.90
+  soc_init_frac: 0.90
+  soc_end_frac: 0.15
+  payload_max_kg: 600.0
+  mass_curb_kg: 1600.0
+  rolling_resistance: 0.010
+  drag_coefficient: 0.36
+  frontal_area_m2: 3.20
+  eta_drivetrain: 0.90
+  eta_inverter: 0.95
+  eta_regen: 0.60
+  aux_power_kw: 0.50
+  hvac_kw_per_degc: 0.12
+  comfort_temp_c: 22.0
+  regen_power_max_kw: 40.0
+
+cost:
+  distance: 0.05           # provisional, calibrate against real data
+  energy: 1.0              # multiplier on energy purchase cost
+  time: 0.05               # currency per second of route duration
+  vehicle: 100.0           # currency per vehicle used
+  battery: 0.5             # currency per kWh throughput (degradation proxy)
+  penalty_late: 1.0        # currency per second late
+  penalty_soc: 500.0       # currency per kWh of SoC shortfall
+  stability: 0.0           # churn penalty (dynamic only, docs/03 3.7)
+
+solver:
+  lp_time_limit_s: 5.0
+  charging_model: "linear"  # "linear" or "pwl"
+
+ga:
+  population_size: 100
+  generations: 500
+  crossover_rate: 0.8
+  mutation_rate: 0.2
+  elite_count: 10
+  local_search_rate: 0.3
+  seed: 42
+
+simulator:
+  horizon_s: 28800         # 8 hours
+  new_request_rate: 0.5    # per hour
+  breakdown_rate: 0.02     # per hour per vehicle
+  station_outage_rate: 0.01  # per hour per station
+  traffic_surge_rate: 0.05
+  service_overrun_sigma: 0.3
