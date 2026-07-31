@@ -32,7 +32,10 @@ perf = ["numba>=0.59"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-q"
+addopts = "-q -m 'not integration'"
+markers = [
+    "integration: integration tests requiring external services",
+]
 
 [tool.ruff]
 line-length = 88

@@ -51,3 +51,6 @@ simulator:
   station_outage_rate: 0.01  # per hour per station
   traffic_surge_rate: 0.05
   service_overrun_sigma: 0.3
+
+ors:
+  base_url: "https://api.heigit.org"
