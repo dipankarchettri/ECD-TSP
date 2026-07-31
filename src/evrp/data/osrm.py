@@ -20,6 +20,8 @@ _DEFAULT_URL = "http://localhost:5000"
 _DEFAULT_MAX_TABLE_SIZE = 100
 _SNAP_WARN_M = 200.0
 _REQUEST_TIMEOUT_S = 30
+_DEFAULT_PROFILE = "driving"
+_DEFAULT_PROFILE = "driving"
 
 
 class OSRMProvider(RoutingProvider):
@@ -29,7 +31,7 @@ class OSRMProvider(RoutingProvider):
         self,
         base_url: str = _DEFAULT_URL,
         max_table_size: int = _DEFAULT_MAX_TABLE_SIZE,
-        profile: str = "driving-car",
+        profile: str = _DEFAULT_PROFILE,
     ) -> None:
         self.base_url = base_url.rstrip("/")
         self.max_table_size = max_table_size

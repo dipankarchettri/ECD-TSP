@@ -4,7 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import yaml
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, ValidationError, model_validator
 
 
 class VehicleConfig(BaseModel):
@@ -64,17 +64,77 @@ class SimulatorConfig(BaseModel):
     service_overrun_sigma: float
 
 
+class BBoxConfig(BaseModel):
+    """Bounding box — always stored as (min_lat, min_lon, max_lat, max_lon)."""
+
+    min_lat: float
+    min_lon: float
+    max_lat: float
+    max_lon: float
+
+    @model_validator(mode="after")
+    def _check_bounds(self):
+        if self.min_lat >= self.max_lat:
+            raise ValueError(f"min_lat ({self.min_lat}) >= max_lat ({self.max_lat})")
+        if self.min_lon >= self.max_lon:
+            raise ValueError(f"min_lon ({self.min_lon}) >= max_lon ({self.max_lon})")
+        return self
+
+
+class DataConfig(BaseModel):
+    overpass_url: str = "https://overpass-api.de/api/interpreter"
+    bbox: BBoxConfig
+    depot_lat: float
+    depot_lon: float
+    n_customers: int = 100
+    station_radius_km: float = 25.0
+    station_source: str = "ocm"
+    merge_distance_m: float = 50.0
+
+
+class ElevationConfig(BaseModel):
+    mode: str = "node_delta"
+    dem_dir: str = "data/raw/dem"
+    smoothing_window: int = 5
+    gradient_clamp_frac: float = 0.12
+    elevation_band_low_m: float = 500.0
+    elevation_band_high_m: float = 1500.0
+
+
+class InstanceConfig(BaseModel):
+    output_dir: str = "data/instances"
+    seed: int = 42
+    horizon_s: float = 28800.0
+    weather_date: str = "2025-08-01"  # ISO date for Open-Meteo archive fetch
+
+
 class TopLevelConfig(BaseModel):
     vehicle: VehicleConfig
     cost: CostConfig
     solver: SolverConfig
     ga: GAConfig
     simulator: SimulatorConfig
+    data: DataConfig
+    elevation: ElevationConfig
+    instance: InstanceConfig
 
 
-def load_config(path: str | Path) -> TopLevelConfig:
+def _deep_merge(base: dict, override: dict) -> dict:
+    result = dict(base)
+    for key, value in override.items():
+        if key in result and isinstance(result[key], dict) and isinstance(value, dict):
+            result[key] = _deep_merge(result[key], value)
+        else:
+            result[key] = value
+    return result
+
+
+def load_config(path: str | Path, default: str | Path | None = None) -> TopLevelConfig:
     path = Path(path)
     raw = yaml.safe_load(path.read_text())
+    if default is not None:
+        base = yaml.safe_load(Path(default).read_text())
+        raw = _deep_merge(base, raw)
     try:
         return TopLevelConfig(**raw)
     except ValidationError as exc:

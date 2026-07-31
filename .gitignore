@@ -28,3 +28,4 @@ notebooks/
 *.parquet
 *.pbf
 *.osrm*
+src/data/

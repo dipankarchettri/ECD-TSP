@@ -1,0 +1,29 @@
+# Bengaluru instance config — 100 customers from real OSM POIs.
+# OCM_API_KEY must be set in the environment.
+# Inherit vehicle/cost/ga/simulator defaults from configs/default.yaml via deep merge.
+
+data:
+  # Must match the OSRM clip bbox exactly (scripts/setup_osrm.sh).
+  bbox:
+    min_lat: 12.75
+    min_lon: 77.35
+    max_lat: 13.20
+    max_lon: 77.85
+  depot_lat: 12.9716
+  depot_lon: 77.5946
+  n_customers: 100
+  station_radius_km: 25.0
+  station_source: merged
+  merge_distance_m: 50.0
+
+elevation:
+  mode: node_delta
+  dem_dir: data/raw/dem
+  elevation_band_low_m: 700.0
+  elevation_band_high_m: 1100.0
+
+instance:
+  output_dir: data/instances
+  seed: 42
+  horizon_s: 28800.0
+  weather_date: "2025-08-01"

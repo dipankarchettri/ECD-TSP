@@ -16,7 +16,7 @@ import numpy as np
 
 logger = logging.getLogger(__name__)
 
-CACHE_VERSION = "v1"
+CACHE_VERSION = "v6"
 
 _MATRICES_DIR = "matrices"
 _GEOMETRY_DIR = "geometry"
@@ -83,7 +83,7 @@ class MatrixCache:
             return distance, duration
         except ValueError:
             raise
-        except Exception as exc:
+        except (OSError, ValueError) as exc:
             logger.warning("Cache read error for %s: %s", key, exc)
             return None
 
