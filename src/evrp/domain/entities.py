@@ -36,6 +36,8 @@ class Station:
     id: int
     coords: LatLon
     power_kw: float
+    tw_start_s: float = 0.0
+    tw_end_s: float = 1_000_000.0
 
 
 @dataclass(frozen=True)
@@ -84,8 +86,9 @@ class Instance:
     Node indexing: depot=0, customers 1..N_c, stations N_c+1..N-1.
     All (N,N) matrices are indexed by node ID.
 
-    elevation_m is always present (N-vector, per-node elevation).
-    elevation_delta_m is only present in profile mode (N×N, signed arc deltas).
+    elevation_m is None when terrain data is absent (benchmark instances).
+    Evaluator passes delta=0.0 in that case and refuses to use PhysicsModel.
+    elevation_delta_m is None unless profile mode is active (N×N signed deltas).
     """
 
     metadata: dict
@@ -95,7 +98,7 @@ class Instance:
     vehicles: tuple[Vehicle, ...]
     distance_m: np.ndarray
     duration_s: np.ndarray
-    elevation_m: np.ndarray
+    elevation_m: np.ndarray | None
     elevation_delta_m: np.ndarray | None
     temperature_c: np.ndarray | None
     temperature_start_hour: int | None = None
@@ -106,21 +109,37 @@ class Instance:
             f"distance_m shape {self.distance_m.shape} != ({n},{n})"
         )
         assert self.duration_s.shape == (n, n)
-        assert len(self.elevation_m) == n
-        if self.elevation_delta_m is not None:
-            assert self.elevation_delta_m.shape == (n, n)
-        # Freeze arrays — instance is conceptually immutable
         self.distance_m.flags.writeable = False
         self.duration_s.flags.writeable = False
-        self.elevation_m.flags.writeable = False
+        if self.elevation_m is not None:
+            assert len(self.elevation_m) == n
+            self.elevation_m.flags.writeable = False
         if self.elevation_delta_m is not None:
+            assert self.elevation_delta_m.shape == (n, n)
             self.elevation_delta_m.flags.writeable = False
         if self.temperature_c is not None:
             self.temperature_c.flags.writeable = False
 
-    # ------------------------------------------------------------------ #
-    # Equality — np.ndarray __eq__ returns element-wise, not bool.
-    # ------------------------------------------------------------------ #
+        # Index by node id for O(1) lookup during evaluation.
+        # Our convention: node id = 0 (depot), 1..N_customers (customers),
+        # N_customers+1..N-1 (stations). Don't import verifier ordering here.
+        n_customers = len(self.customers)
+        self._customers_by_id: dict[int, Customer] = {
+            1 + i: self.customers[i]
+            for i in range(len(self.customers))
+        }
+        self._stations_by_id: dict[int, Station] = {
+            1 + n_customers + j: self.stations[j]
+            for j in range(len(self.stations))
+        }
+
+    def customers_by_id(self, node_id: int) -> Customer:
+        """Look up a customer by its node id (1..N_customers)."""
+        return self._customers_by_id[node_id]
+
+    def stations_by_id(self, node_id: int) -> Station:
+        """Look up a station by its node id (N_c+1..N-1)."""
+        return self._stations_by_id[node_id]
 
     def equals(self, other: object) -> bool:
         if not isinstance(other, Instance):

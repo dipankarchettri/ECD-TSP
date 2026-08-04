@@ -54,3 +54,8 @@ simulator:
 
 ors:
   base_url: "https://api.heigit.org"
+
+benchmark:
+  max_insertions: 5
+  station_scorer: "min_detour"
+  corridor_delta: 0.4

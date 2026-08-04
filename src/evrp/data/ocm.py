@@ -308,30 +308,40 @@ def fetch_stations(
         if lat is None or lon is None:
             raise ValueError("lat/lon required for OCM source")
         today = date.today().isoformat()
-        # Date-stamped filename: immutable per fetch date.
         cache_path = (
             _RAW_DIR / f"ocm_{lat}_{lon}_{radius_km}km_{max_results}_{today}.json"
         )
         if cache and cache_path.exists():
-            logger.info("Using cached OCM response: %s", cache_path)
             payload = json.loads(cache_path.read_text())
-            ocm_raw = payload["stations"]
+            cached_q = payload.get("metadata", {}).get("query", {})
+            if (cached_q.get("lat") == lat
+                    and cached_q.get("lon") == lon
+                    and cached_q.get("radius_km") == radius_km
+                    and cached_q.get("max_results") == max_results):
+                logger.info("Using cached OCM response: %s", cache_path)
+                ocm_raw = payload["stations"]
+            else:
+                raise FileExistsError(
+                    f"Cache file {cache_path.name} has different query params "
+                    f"({cached_q}) than requested "
+                    f"({lat}, {lon}, {radius_km}, {max_results}). "
+                    f"Delete it manually to re-fetch with new params."
+                )
         else:
             pois = _fetch_ocm(lat, lon, radius_km, max_results)
             ocm_raw, ocm_stats = _parse_ocm(pois)
             _RAW_DIR.mkdir(parents=True, exist_ok=True)
-            if cache_path.exists():
-                raise FileExistsError(
-                    f"Refusing to overwrite existing cache: {cache_path}. "
-                    f"Delete it manually if you need fresh data."
-                )
             cache_path.write_text(
                 json.dumps(
                     {
                         "metadata": {
                             "source": "Open Charge Map API v3",
-                            "fetched_on": date.today().isoformat(),
-                            "query": {"lat": lat, "lon": lon, "radius_km": radius_km},
+                            "fetched_on": today,
+                            "query": {
+                                "lat": lat, "lon": lon,
+                                "radius_km": radius_km,
+                                "max_results": max_results,
+                            },
                             "counts": ocm_stats,
                         },
                         "stations": ocm_raw,
@@ -346,24 +356,26 @@ def fetch_stations(
         today = date.today().isoformat()
         cache_path = _RAW_DIR / f"osm_{hash(bbox_str)}_{today}.json"
         if cache and cache_path.exists():
-            logger.info("Using cached OSM response: %s", cache_path)
             payload = json.loads(cache_path.read_text())
-            osm_raw = payload["stations"]
+            if payload.get("metadata", {}).get("bbox") == bbox_str:
+                logger.info("Using cached OSM response: %s", cache_path)
+                osm_raw = payload["stations"]
+            else:
+                raise FileExistsError(
+                    f"Cache file {cache_path.name} has different bbox than requested. "
+                    f"Delete it manually to re-fetch."
+                )
         else:
             nodes = _fetch_osm(bbox_str, max_results)
             osm_raw = _parse_osm(nodes)
             _RAW_DIR.mkdir(parents=True, exist_ok=True)
-            if cache_path.exists():
-                raise FileExistsError(
-                    f"Refusing to overwrite existing cache: {cache_path}. "
-                    f"Delete it manually if you need fresh data."
-                )
             cache_path.write_text(
                 json.dumps(
                     {
                         "metadata": {
                             "source": "OSM Overpass",
-                            "fetched_on": date.today().isoformat(),
+                            "fetched_on": today,
+                            "bbox": bbox_str,
                         },
                         "stations": osm_raw,
                     },

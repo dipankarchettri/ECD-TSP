@@ -7,9 +7,7 @@ Uses the AWS Open Data SRTMGL1 bucket directly.
 from __future__ import annotations
 
 import gzip
-import os
 import shutil
-import struct
 import sys
 from pathlib import Path
 

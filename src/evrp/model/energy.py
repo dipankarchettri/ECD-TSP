@@ -65,7 +65,11 @@ class VehicleParams:
 
 @dataclass
 class ConstantRateModel:
-    """The literature baseline: a flat kWh per km."""
+    """The literature baseline: a flat kWh per km.
+
+    ``arc.distance_m`` is interpreted as real-world metres, so the result
+    is divided by 1000 to convert to kilometres before applying the rate.
+    """
 
     rate_kwh_per_km: float = 0.15
 
@@ -73,6 +77,22 @@ class ConstantRateModel:
         self, arc: Arc, payload_kg: float = 0.0, temp_c: float = 22.0
     ) -> float:
         return self.rate_kwh_per_km * arc.distance_m / 1000.0
+
+
+@dataclass
+class AbstractUnitRateModel:
+    """energy = rate * distance, no unit conversion.
+
+    Benchmark instances are dimensionless: r=1.0 means one energy unit
+    per distance unit. Dividing by 1000 would be a category error.
+    """
+
+    rate: float = 1.0
+
+    def arc_energy(
+        self, arc: Arc, payload_kg: float = 0.0, temp_c: float = 22.0
+    ) -> float:
+        return self.rate * arc.distance_m
 
 
 @dataclass

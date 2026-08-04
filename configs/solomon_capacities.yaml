@@ -1,0 +1,26 @@
+# Solomon VRPTW instance capacities
+# Keyed by class prefix (first 2 chars of filename, e.g. C101 -> C1)
+
+C1:
+  vehicles: 25
+  capacity: 200
+
+C2:
+  vehicles: 25
+  capacity: 700
+
+R1:
+  vehicles: 25
+  capacity: 200
+
+R2:
+  vehicles: 25
+  capacity: 1000
+
+RC1:
+  vehicles: 25
+  capacity: 200
+
+RC2:
+  vehicles: 25
+  capacity: 1000

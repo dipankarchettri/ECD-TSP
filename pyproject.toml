@@ -26,7 +26,7 @@ dependencies = [
 
 [project.optional-dependencies]
 tuning = ["optuna>=3.5"]
-viz = ["folium>=0.15", "streamlit>=1.30"]
+viz = ["folium>=0.15", "streamlit>=1.30", "streamlit-folium>=0.27"]
 data = ["requests>=2.31", "osmnx>=1.9", "polyline>=2.0"]
 perf = ["numba>=0.59"]
 
@@ -49,6 +49,7 @@ select = ["E", "F", "I", "UP"]
 "src/evrp/model/charging.py" = ["E501"]
 "src/evrp/rng.py" = ["E501"]
 "src/evrp/data/osrm.py" = ["E501"]
+"src/evrp/viz/viewer.py" = ["E501", "E702"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/evrp"]

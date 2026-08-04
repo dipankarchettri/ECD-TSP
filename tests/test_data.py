@@ -428,9 +428,10 @@ class TestInstanceRoundTrip:
 
     def test_equals_detects_difference(self, small_instance):
         """Different metadata should fail equals."""
-        assert not small_instance.equals(
-            Instance(**{**small_instance.__dict__, "metadata": {"seed": 99}})
-        )
+        d = {k: v for k, v in small_instance.__dict__.items()
+             if not k.startswith("_")}
+        d["metadata"] = {"seed": 99}
+        assert not small_instance.equals(Instance(**d))
 
     def test_noelev_instance(self, small_instance):
         """Instance with elevation_delta_m=None and temperature_c=None."""
