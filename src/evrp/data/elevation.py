@@ -32,6 +32,17 @@ _PROFILE_SAMPLE_M = 100.0
 _SRTM_NODATA = -32768
 
 
+def _import_rasterio():
+    try:
+        import rasterio
+    except ImportError as exc:
+        raise ImportError(
+            "Elevation sampling requires the data extra. "
+            "Install with: pip install -e '.[data]'"
+        ) from exc
+    return rasterio
+
+
 def _plausible_band_for_bbox(
     bbox: tuple[float, float, float, float],
 ) -> tuple[float, float]:
@@ -57,7 +68,7 @@ def _hav(a: LatLon, b: LatLon) -> float:
 
 def _load_rasters(dem_dir: Path) -> list[tuple]:
     """Open all SRTM .hgt files in dem_dir. Raises if no tiles found."""
-    import rasterio
+    rasterio = _import_rasterio()
 
     tiles = sorted(dem_dir.glob("*.hgt"))
     if not tiles:
@@ -111,7 +122,7 @@ def _sample_points(
 
     Prints the depot elevation for sanity-checking against known values.
     """
-    import rasterio
+    rasterio = _import_rasterio()
 
     elevations = []
     for ll in coords:

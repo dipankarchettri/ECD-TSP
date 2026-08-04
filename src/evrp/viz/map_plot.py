@@ -32,7 +32,8 @@ def render_map(instance: Instance, output_path: str | Path) -> Path:
         from folium.plugins import MarkerCluster
     except ImportError as exc:
         raise ImportError(
-            "folium not installed. Install with: pip install folium"
+            "Map rendering requires the viz extra. "
+            "Install with: pip install -e '.[viz]'"
         ) from exc
 
     output_path = Path(output_path)

@@ -5,12 +5,19 @@ from __future__ import annotations
 import time
 from pathlib import Path
 
-import folium
 import matplotlib.colors as mcolors
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
-import streamlit as st
+
+try:
+    import folium
+    import streamlit as st
+except ImportError as exc:
+    raise ImportError(
+        "The Streamlit viewer requires the viz extra. "
+        "Install with: pip install -e '.[viz]'"
+    ) from exc
 
 from evrp.domain.entities import Instance
 from evrp.model.energy import Arc, PhysicsModel
