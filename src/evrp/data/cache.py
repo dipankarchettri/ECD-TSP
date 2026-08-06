@@ -75,9 +75,7 @@ class MatrixCache:
                 distance = data["distance"].copy()
                 duration = data["duration"].copy()
             sidecar = json.loads(sidecar_path.read_text())
-            stored = [
-                (round(c[0], 6), round(c[1], 6)) for c in sidecar["coords"]
-            ]
+            stored = [(round(c[0], 6), round(c[1], 6)) for c in sidecar["coords"]]
             expected = [(round(c.lat, 6), round(c.lon, 6)) for c in coords]
             if stored != expected:
                 raise ValueError(

@@ -314,10 +314,12 @@ def fetch_stations(
         if cache and cache_path.exists():
             payload = json.loads(cache_path.read_text())
             cached_q = payload.get("metadata", {}).get("query", {})
-            if (cached_q.get("lat") == lat
-                    and cached_q.get("lon") == lon
-                    and cached_q.get("radius_km") == radius_km
-                    and cached_q.get("max_results") == max_results):
+            if (
+                cached_q.get("lat") == lat
+                and cached_q.get("lon") == lon
+                and cached_q.get("radius_km") == radius_km
+                and cached_q.get("max_results") == max_results
+            ):
                 logger.info("Using cached OCM response: %s", cache_path)
                 ocm_raw = payload["stations"]
             else:
@@ -338,7 +340,8 @@ def fetch_stations(
                             "source": "Open Charge Map API v3",
                             "fetched_on": today,
                             "query": {
-                                "lat": lat, "lon": lon,
+                                "lat": lat,
+                                "lon": lon,
                                 "radius_km": radius_km,
                                 "max_results": max_results,
                             },

@@ -45,7 +45,7 @@ class EvaluationResult:
 def evaluate_route(
     route_nodes: list[int],
     instance: Instance,
-    energy_model: EnergyModel,
+    energy_model: EnergyModel | None,
     vehicle: Vehicle,
     stations: dict[int, Station],
     charge_policy: str = "greedy",
@@ -60,7 +60,9 @@ def evaluate_route(
     ----------
     route_nodes : ordered list of node IDs (depot, customers, stations)
     instance : problem instance with distance/duration matrices
-    energy_model : arc energy calculator
+    energy_model : arc energy calculator. Pass ``None`` to skip all
+        energy/SoC accounting (used for dimensionless benchmark instances
+        with no physical energy model, e.g. Solomon).
     vehicle : vehicle specification
     stations : dict of station ID -> Station
     charge_policy : "greedy" (charge only what's needed) or "full" (charge to capacity)
@@ -68,7 +70,12 @@ def evaluate_route(
     Returns EvaluationResult with CostBreakdown, feasibility flag, SoC history,
     violations dict, and per-position charge_kwh.
     """
-    assert charge_policy in ("greedy", "full"), f"unknown charge_policy: {charge_policy}"
+    assert charge_policy in ("greedy", "full"), (
+        f"unknown charge_policy: {charge_policy}"
+    )
+
+    if energy_model is None:
+        return _evaluate_no_energy(route_nodes, instance, vehicle, stations)
 
     if instance.elevation_m is None and isinstance(energy_model, PhysicsModel):
         raise ValueError(
@@ -157,14 +164,20 @@ def evaluate_route(
             else:
                 if pos + 1 < n:
                     next_node = route_nodes[pos + 1]
-                    next_elev = (
-                        float(instance.elevation_delta_m[curr, next_node])
-                        if instance.elevation_delta_m is not None
-                        else float(elev[next_node] - elev[curr])
-                    )
+                    if instance.elevation_delta_m is not None:
+                        next_elev = float(instance.elevation_delta_m[curr, next_node])
+                    elif elev is not None:
+                        next_elev = float(elev[next_node] - elev[curr])
+                    else:
+                        next_elev = 0.0
                     needed = energy_model.arc_energy(
-                        Arc(curr, next_node, float(dist[curr, next_node]),
-                            float(dur[curr, next_node]), next_elev),
+                        Arc(
+                            curr,
+                            next_node,
+                            float(dist[curr, next_node]),
+                            float(dur[curr, next_node]),
+                            next_elev,
+                        ),
                         payload_kg,
                         temp_c,
                     )
@@ -214,11 +227,7 @@ def evaluate_route(
         penalty_soc=soc_shortfall,
         penalty_capacity=capacity_excess,
     )
-    feasible = (
-        capacity_excess == 0.0
-        and TW == 0.0
-        and soc_shortfall == 0.0
-    )
+    feasible = capacity_excess == 0.0 and TW == 0.0 and soc_shortfall == 0.0
 
     return EvaluationResult(
         cost=cost,
@@ -228,6 +237,110 @@ def evaluate_route(
             "capacity": capacity_excess,
             "time_window": TW,
             "soc": soc_shortfall,
+        },
+        charge_kwh=charge_kwh,
+    )
+
+
+# ------------------------------------------------------------------ #
+# No-energy evaluator — for dimensionless benchmark instances
+# ------------------------------------------------------------------ #
+
+
+def _evaluate_no_energy(
+    route_nodes: list[int],
+    instance: Instance,
+    vehicle: Vehicle,
+    stations: dict[int, Station],
+) -> EvaluationResult:
+    """Evaluate a route skipping all energy/SoC accounting.
+
+    Used for Solomon-style instances where distances are abstract units and
+    there is no physical energy model. Feasible iff payload and time
+    windows pass. Distance cost IS accumulated — it is the routing cost.
+    """
+    dist = instance.distance_m
+    dur = instance.duration_s
+
+    total_distance = 0.0
+    total_energy = 0.0  # zero — no energy model
+    D = instance.depot.tw_start_s
+    TW = 0.0
+    E = instance.depot.tw_start_s
+    L = instance.depot.tw_end_s
+    M = 1e6
+
+    payload_kg = 0.0
+    soc_arrival: list[float] = []
+    charge_kwh: dict[int, float] = {}
+    n = len(route_nodes)
+
+    for pos in range(n):
+        curr = route_nodes[pos]
+
+        if pos == 0:
+            soc_arrival.append(vehicle.soc_init_frac * vehicle.capacity_kwh)
+            continue
+
+        prev = route_nodes[pos - 1]
+        arc_dur = float(dur[prev, curr])
+        arc_dist = float(dist[prev, curr])
+
+        total_distance += arc_dist
+
+        # Time window propagation (no energy transit)
+        delta = D - TW + arc_dur
+
+        if curr == 0:
+            arrival = delta
+            D = D + arc_dur
+            TW_late = max(0.0, arrival - instance.depot.tw_end_s)
+            TW += TW_late
+            soc_arrival.append(0.0)
+            continue
+
+        if curr in stations:
+            time_s = delta
+            deltaWT = max(0.0, stations[curr].tw_start_s - time_s - L)
+            deltaTW = max(0.0, E + delta - stations[curr].tw_end_s)
+            D = D + deltaWT + arc_dur
+            TW += deltaTW
+            E = max(stations[curr].tw_start_s - delta, E) - deltaWT
+            L = min(M, stations[curr].tw_end_s - delta, L) + deltaTW
+        else:
+            customer = instance.customers_by_id(curr)
+            deltaWT = max(0.0, customer.tw_start - delta - L)
+            deltaTW = max(0.0, E + delta - customer.tw_end)
+            D = D + customer.service_time_s + deltaWT + arc_dur
+            TW += deltaTW
+            E = max(customer.tw_start - delta, E) - deltaWT
+            L = min(M, customer.tw_end - delta, L) + deltaTW
+            payload_kg += customer.demand_kg
+            if payload_kg > vehicle.payload_max_kg:
+                pass  # handled below
+
+        soc_arrival.append(0.0)
+
+    capacity_excess = max(0.0, payload_kg - vehicle.payload_max_kg)
+
+    cost = CostBreakdown(
+        distance=total_distance,
+        energy=total_energy,
+        time=D,
+        penalty_tw=TW,
+        penalty_soc=0.0,
+        penalty_capacity=capacity_excess,
+    )
+    feasible = capacity_excess == 0.0 and TW == 0.0
+
+    return EvaluationResult(
+        cost=cost,
+        feasible=feasible,
+        soc_arrival=soc_arrival,
+        violations={
+            "capacity": capacity_excess,
+            "time_window": TW,
+            "soc": 0.0,
         },
         charge_kwh=charge_kwh,
     )

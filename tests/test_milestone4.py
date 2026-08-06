@@ -30,30 +30,60 @@ def _tiny_instance() -> Instance:
     """
     n = 3  # depot + 2 customers
     depot = Depot(
-        coords=LatLon(lat=0.0, lon=0.0), tw_start_s=0.0, tw_end_s=1000.0,
+        coords=LatLon(lat=0.0, lon=0.0),
+        tw_start_s=0.0,
+        tw_end_s=1000.0,
     )
     customers = (
-        Customer(id=1, demand_kg=10.0, service_time_s=0.0, tw_start=0.0, tw_end=1000.0, coords=LatLon(lat=0.0, lon=1.0)),
-        Customer(id=2, demand_kg=10.0, service_time_s=0.0, tw_start=0.0, tw_end=1000.0, coords=LatLon(lat=0.0, lon=2.0)),
+        Customer(
+            id=1,
+            demand_kg=10.0,
+            service_time_s=0.0,
+            tw_start=0.0,
+            tw_end=1000.0,
+            coords=LatLon(lat=0.0, lon=1.0),
+        ),
+        Customer(
+            id=2,
+            demand_kg=10.0,
+            service_time_s=0.0,
+            tw_start=0.0,
+            tw_end=1000.0,
+            coords=LatLon(lat=0.0, lon=2.0),
+        ),
     )
     stations: tuple[Station, ...] = ()
     vehicles = (
-        Vehicle(id=0, capacity_kwh=100.0, payload_max_kg=30.0,
-                soc_min_frac=0.1, soc_max_frac=0.9,
-                soc_init_frac=1.0, soc_end_frac=0.1),
+        Vehicle(
+            id=0,
+            capacity_kwh=100.0,
+            payload_max_kg=30.0,
+            soc_min_frac=0.1,
+            soc_max_frac=0.9,
+            soc_init_frac=1.0,
+            soc_end_frac=0.1,
+        ),
     )
-    dist = np.array([
-        [0.0, 1.0, 2.0],
-        [1.0, 0.0, 1.0],
-        [2.0, 1.0, 0.0],
-    ])
+    dist = np.array(
+        [
+            [0.0, 1.0, 2.0],
+            [1.0, 0.0, 1.0],
+            [2.0, 1.0, 0.0],
+        ]
+    )
     dur = dist / 1.0  # v=1.0 m/s
     elev = np.zeros(n)
     return Instance(
         metadata={"routing_provider": "euclidean"},
-        depot=depot, customers=customers, stations=stations, vehicles=vehicles,
-        distance_m=dist, duration_s=dur, elevation_m=elev,
-        elevation_delta_m=None, temperature_c=None,
+        depot=depot,
+        customers=customers,
+        stations=stations,
+        vehicles=vehicles,
+        distance_m=dist,
+        duration_s=dur,
+        elevation_m=elev,
+        elevation_delta_m=None,
+        temperature_c=None,
     )
 
 
@@ -65,31 +95,61 @@ def _instance_with_station() -> Instance:
     """
     n = 4
     depot = Depot(
-        coords=LatLon(lat=0.0, lon=0.0), tw_start_s=0.0, tw_end_s=1000.0,
+        coords=LatLon(lat=0.0, lon=0.0),
+        tw_start_s=0.0,
+        tw_end_s=1000.0,
     )
     customers = (
-        Customer(id=1, demand_kg=5.0, service_time_s=0.0, tw_start=0.0, tw_end=1000.0, coords=LatLon(lat=0.0, lon=1.0)),
-        Customer(id=2, demand_kg=5.0, service_time_s=0.0, tw_start=0.0, tw_end=1000.0, coords=LatLon(lat=0.0, lon=1.5)),
+        Customer(
+            id=1,
+            demand_kg=5.0,
+            service_time_s=0.0,
+            tw_start=0.0,
+            tw_end=1000.0,
+            coords=LatLon(lat=0.0, lon=1.0),
+        ),
+        Customer(
+            id=2,
+            demand_kg=5.0,
+            service_time_s=0.0,
+            tw_start=0.0,
+            tw_end=1000.0,
+            coords=LatLon(lat=0.0, lon=1.5),
+        ),
     )
     stations = (Station(id=3, coords=LatLon(lat=0.0, lon=0.5), power_kw=10.0),)
     vehicles = (
-        Vehicle(id=0, capacity_kwh=2.5, payload_max_kg=20.0,
-                soc_min_frac=0.0, soc_max_frac=1.0,
-                soc_init_frac=1.0, soc_end_frac=0.0),
+        Vehicle(
+            id=0,
+            capacity_kwh=2.5,
+            payload_max_kg=20.0,
+            soc_min_frac=0.0,
+            soc_max_frac=1.0,
+            soc_init_frac=1.0,
+            soc_end_frac=0.0,
+        ),
     )
-    dist = np.array([
-        [0.0, 1.0, 1.5, 0.5],
-        [1.0, 0.0, 0.5, 0.5],
-        [1.5, 0.5, 0.0, 1.0],
-        [0.5, 0.5, 1.0, 0.0],
-    ])
+    dist = np.array(
+        [
+            [0.0, 1.0, 1.5, 0.5],
+            [1.0, 0.0, 0.5, 0.5],
+            [1.5, 0.5, 0.0, 1.0],
+            [0.5, 0.5, 1.0, 0.0],
+        ]
+    )
     dur = dist / 1.0
     elev = np.zeros(n)
     return Instance(
         metadata={"routing_provider": "euclidean"},
-        depot=depot, customers=customers, stations=stations, vehicles=vehicles,
-        distance_m=dist, duration_s=dur, elevation_m=elev,
-        elevation_delta_m=None, temperature_c=None,
+        depot=depot,
+        customers=customers,
+        stations=stations,
+        vehicles=vehicles,
+        distance_m=dist,
+        duration_s=dur,
+        elevation_m=elev,
+        elevation_delta_m=None,
+        temperature_c=None,
     )
 
 
@@ -102,31 +162,73 @@ def _instance_for_split() -> tuple[Instance, list[list[int]]]:
     n = 5
     depot = Depot(coords=LatLon(lat=0.0, lon=0.0), tw_start_s=0.0, tw_end_s=1000.0)
     customers = (
-        Customer(id=1, demand_kg=10.0, service_time_s=0.0, tw_start=0.0, tw_end=1000.0, coords=LatLon(lat=1.0, lon=0.0)),
-        Customer(id=2, demand_kg=10.0, service_time_s=0.0, tw_start=0.0, tw_end=1000.0, coords=LatLon(lat=2.0, lon=0.0)),
-        Customer(id=3, demand_kg=10.0, service_time_s=0.0, tw_start=0.0, tw_end=1000.0, coords=LatLon(lat=10.0, lon=0.0)),
-        Customer(id=4, demand_kg=10.0, service_time_s=0.0, tw_start=0.0, tw_end=1000.0, coords=LatLon(lat=11.0, lon=0.0)),
+        Customer(
+            id=1,
+            demand_kg=10.0,
+            service_time_s=0.0,
+            tw_start=0.0,
+            tw_end=1000.0,
+            coords=LatLon(lat=1.0, lon=0.0),
+        ),
+        Customer(
+            id=2,
+            demand_kg=10.0,
+            service_time_s=0.0,
+            tw_start=0.0,
+            tw_end=1000.0,
+            coords=LatLon(lat=2.0, lon=0.0),
+        ),
+        Customer(
+            id=3,
+            demand_kg=10.0,
+            service_time_s=0.0,
+            tw_start=0.0,
+            tw_end=1000.0,
+            coords=LatLon(lat=10.0, lon=0.0),
+        ),
+        Customer(
+            id=4,
+            demand_kg=10.0,
+            service_time_s=0.0,
+            tw_start=0.0,
+            tw_end=1000.0,
+            coords=LatLon(lat=11.0, lon=0.0),
+        ),
     )
     stations: tuple[Station, ...] = ()
     vehicles = (
-        Vehicle(id=0, capacity_kwh=100.0, payload_max_kg=25.0,
-                soc_min_frac=0.0, soc_max_frac=1.0,
-                soc_init_frac=1.0, soc_end_frac=0.0),
+        Vehicle(
+            id=0,
+            capacity_kwh=100.0,
+            payload_max_kg=25.0,
+            soc_min_frac=0.0,
+            soc_max_frac=1.0,
+            soc_init_frac=1.0,
+            soc_end_frac=0.0,
+        ),
     )
-    dist = np.array([
-        [0.0, 1.0, 2.0, 10.0, 11.0],
-        [1.0, 0.0, 1.0, 9.0, 10.0],
-        [2.0, 1.0, 0.0, 8.0, 9.0],
-        [10.0, 9.0, 8.0, 0.0, 1.0],
-        [11.0, 10.0, 9.0, 1.0, 0.0],
-    ])
+    dist = np.array(
+        [
+            [0.0, 1.0, 2.0, 10.0, 11.0],
+            [1.0, 0.0, 1.0, 9.0, 10.0],
+            [2.0, 1.0, 0.0, 8.0, 9.0],
+            [10.0, 9.0, 8.0, 0.0, 1.0],
+            [11.0, 10.0, 9.0, 1.0, 0.0],
+        ]
+    )
     dur = dist / 1.0
     elev = np.zeros(n)
     inst = Instance(
         metadata={"routing_provider": "euclidean"},
-        depot=depot, customers=customers, stations=stations, vehicles=vehicles,
-        distance_m=dist, duration_s=dur, elevation_m=elev,
-        elevation_delta_m=None, temperature_c=None,
+        depot=depot,
+        customers=customers,
+        stations=stations,
+        vehicles=vehicles,
+        distance_m=dist,
+        duration_s=dur,
+        elevation_m=elev,
+        elevation_delta_m=None,
+        temperature_c=None,
     )
     expected = [[0, 1, 2, 0], [0, 3, 4, 0]]
     return inst, expected
@@ -157,9 +259,13 @@ class TestEvaluator:
         inst = _tiny_instance()
         model = AbstractUnitRateModel(rate=1.0)
         vehicle = Vehicle(
-            id=0, capacity_kwh=100.0, payload_max_kg=15.0,
-            soc_min_frac=0.0, soc_max_frac=1.0,
-            soc_init_frac=1.0, soc_end_frac=0.0,
+            id=0,
+            capacity_kwh=100.0,
+            payload_max_kg=15.0,
+            soc_min_frac=0.0,
+            soc_max_frac=1.0,
+            soc_init_frac=1.0,
+            soc_end_frac=0.0,
         )
         route = [0, 1, 2, 0]
         result = evaluate_route(route, inst, model, vehicle, {})
@@ -170,9 +276,13 @@ class TestEvaluator:
         inst = _tiny_instance()
         model = AbstractUnitRateModel(rate=10.0)
         vehicle = Vehicle(
-            id=0, capacity_kwh=5.0, payload_max_kg=100.0,
-            soc_min_frac=0.1, soc_max_frac=0.9,
-            soc_init_frac=1.0, soc_end_frac=0.1,
+            id=0,
+            capacity_kwh=5.0,
+            payload_max_kg=100.0,
+            soc_min_frac=0.1,
+            soc_max_frac=0.9,
+            soc_init_frac=1.0,
+            soc_end_frac=0.1,
         )
         route = [0, 1, 2, 0]
         result = evaluate_route(route, inst, model, vehicle, {})
@@ -186,14 +296,21 @@ class TestEvaluator:
         # C1 has tw_end=0, so arrival at time=1 is late
         customers = list(inst.customers)
         customers[0] = Customer(
-            id=1, demand_kg=10.0, service_time_s=0.0,
-            tw_start=0.0, tw_end=0.0, coords=LatLon(lat=0.0, lon=1.0),
+            id=1,
+            demand_kg=10.0,
+            service_time_s=0.0,
+            tw_start=0.0,
+            tw_end=0.0,
+            coords=LatLon(lat=0.0, lon=1.0),
         )
         inst2 = Instance(
-            metadata=inst.metadata, depot=inst.depot,
-            customers=tuple(customers), stations=inst.stations,
+            metadata=inst.metadata,
+            depot=inst.depot,
+            customers=tuple(customers),
+            stations=inst.stations,
             vehicles=inst.vehicles,
-            distance_m=inst.distance_m, duration_s=inst.duration_s,
+            distance_m=inst.distance_m,
+            duration_s=inst.duration_s,
             elevation_m=inst.elevation_m,
             elevation_delta_m=inst.elevation_delta_m,
             temperature_c=inst.temperature_c,
@@ -270,9 +387,13 @@ class TestSplit:
         inst, _ = _instance_for_split()
         model = AbstractUnitRateModel(rate=1.0)
         vehicle = Vehicle(
-            id=0, capacity_kwh=100.0, payload_max_kg=15.0,
-            soc_min_frac=0.0, soc_max_frac=1.0,
-            soc_init_frac=1.0, soc_end_frac=0.0,
+            id=0,
+            capacity_kwh=100.0,
+            payload_max_kg=15.0,
+            soc_min_frac=0.0,
+            soc_max_frac=1.0,
+            soc_init_frac=1.0,
+            soc_end_frac=0.0,
         )
         giant = [1, 2, 3, 4]
         partition, _ = prins_split(giant, inst, model, vehicle, {})
@@ -280,6 +401,117 @@ class TestSplit:
         for route in partition:
             result = evaluate_route(route, inst, model, vehicle, stations)
             assert result.violations["capacity"] == 0.0
+
+    def test_every_returned_route_is_feasible(self):
+        """Split must only admit arcs whose route is fully feasible."""
+        inst, _ = _instance_for_split()
+        model = AbstractUnitRateModel(rate=1.0)
+        vehicle = inst.vehicles[0]
+        # Try several giant orders
+        for giant in (
+            [1, 2, 3, 4],
+            [3, 1, 4, 2],
+            [4, 3, 2, 1],
+        ):
+            partition, _ = prins_split(giant, inst, model, vehicle, {})
+            if not partition:
+                continue
+            for route in partition:
+                result = evaluate_route(route, inst, model, vehicle, {})
+                assert result.feasible, (
+                    f"Split returned infeasible route {route}: {result.violations}"
+                )
+
+    def test_solomon_c101_returns_only_feasible_routes(self):
+        """Split on real C101 must produce feasible routes only."""
+        from evrp.data.benchmark import parse_solomon
+        inst = parse_solomon("data/instances/benchmark/solomon/C1/C101.csv")
+        vehicle = inst.vehicles[0]
+        # Random permutations
+        rng = np.random.default_rng(123)
+        for _ in range(5):
+            perm = list(range(1, 101))
+            rng.shuffle(perm)
+            partition, _ = prins_split(perm, inst, None, vehicle, {})
+            if not partition:
+                continue
+            for route in partition:
+                if len(route) <= 2:
+                    continue
+                result = evaluate_route(route, inst, None, vehicle, {})
+                assert result.feasible, (
+                    f"Route {route} infeasible: {result.violations}"
+                )
+
+    def test_schneider_r205_returns_only_feasible_routes(self):
+        """Split on Schneider r205 must produce feasible routes only."""
+        from evrp.data.benchmark import parse_schneider
+        from evrp.model.energy import AbstractUnitRateModel
+        inst = parse_schneider("data/instances/benchmark/schneider/r205_21.txt")
+        vehicle = inst.vehicles[0]
+        model = AbstractUnitRateModel(rate=inst.metadata["energy_rate"])
+        station_map = {s.id: s for s in inst.stations}
+        rng = np.random.default_rng(456)
+        for trial in range(3):
+            perm = list(range(1, len(inst.customers) + 1))
+            rng.shuffle(perm)
+            partition, _ = prins_split(perm, inst, model, vehicle, station_map)
+            if not partition:
+                continue
+            for route in partition:
+                if len(route) <= 2:
+                    continue
+                result = evaluate_route(route, inst, model, vehicle, station_map)
+                assert result.feasible, (
+                    f"Route infeasible (trial {trial}): {result.violations}"
+                )
+
+    def test_infeasible_partition_returns_empty(self):
+        """When NO feasible partition exists, Split returns ([], inf)."""
+        n = 3
+        depot = Depot(coords=LatLon(lat=0.0, lon=0.0), tw_start_s=0.0, tw_end_s=5.0)
+        # Customer 1 has tw_end=10, customer 2 has tw_end=5.
+        # Distance 1→2 = 100 → arrival at time=100 > 5 → infeasible.
+        # Each route must contain both → infeasible.
+        customers = (
+            Customer(
+                id=1, demand_kg=1.0, service_time_s=0.0,
+                tw_start=0.0, tw_end=10.0,
+                coords=LatLon(lat=0.0, lon=1.0),
+            ),
+            Customer(
+                id=2, demand_kg=1.0, service_time_s=0.0,
+                tw_start=0.0, tw_end=5.0,
+                coords=LatLon(lat=0.0, lon=101.0),
+            ),
+        )
+        vehicles = (
+            Vehicle(
+                id=0, capacity_kwh=100.0, payload_max_kg=10.0,
+                soc_min_frac=0.0, soc_max_frac=1.0,
+                soc_init_frac=1.0, soc_end_frac=0.0,
+            ),
+        )
+        dist = np.array(
+            [[0.0, 1.0, 101.0], [1.0, 0.0, 100.0], [101.0, 100.0, 0.0]]
+        )
+        dur = dist.copy()
+        elev = np.zeros(n)
+        inst = Instance(
+            metadata={"routing_provider": "euclidean"},
+            depot=depot,
+            customers=customers,
+            stations=(),
+            vehicles=vehicles,
+            distance_m=dist,
+            duration_s=dur,
+            elevation_m=elev,
+            elevation_delta_m=None,
+            temperature_c=None,
+        )
+        giant = [1, 2]
+        partition, cost = prins_split(giant, inst, None, inst.vehicles[0], {})
+        assert partition == [] or cost == float("inf")
 
 
 # ------------------------------------------------------------------ #
@@ -294,8 +526,8 @@ class TestCorridor:
         corridor = build_corridor_table(inst)
         # Our convention: 0=D0, 1..N_c=customers, N_c+1..N=stations.
         # _instance_with_station: 0=D0, 1=C1, 2=C2, 3=S1.
-        # Station (3) at (0,1) between D0(0,0) and C1(0,2): via=1+1=2, direct=2, ratio=1.0
-        key = (0, 1)  # node ids: 0=D0, 1=C1
+        # Station (3) at (0,1) between D0(0,0) and C1(0,2): via=1+1=2,
+        # direct=2, ratio=1.0
         assert 3 in corridor[0][1]  # station id=3
 
     def test_far_station_excluded(self):
@@ -303,26 +535,47 @@ class TestCorridor:
         n = 3
         depot = Depot(coords=LatLon(lat=0.0, lon=0.0), tw_start_s=0.0, tw_end_s=1000.0)
         customers = (
-            Customer(id=1, demand_kg=5.0, service_time_s=0.0, tw_start=0.0, tw_end=1000.0, coords=LatLon(lat=10.0, lon=0.0)),
+            Customer(
+                id=1,
+                demand_kg=5.0,
+                service_time_s=0.0,
+                tw_start=0.0,
+                tw_end=1000.0,
+                coords=LatLon(lat=10.0, lon=0.0),
+            ),
         )
         stations = (Station(id=2, coords=LatLon(lat=0.0, lon=100.0), power_kw=10.0),)
         vehicles = (
-            Vehicle(id=0, capacity_kwh=100.0, payload_max_kg=20.0,
-                    soc_min_frac=0.0, soc_max_frac=1.0,
-                    soc_init_frac=1.0, soc_end_frac=0.0),
+            Vehicle(
+                id=0,
+                capacity_kwh=100.0,
+                payload_max_kg=20.0,
+                soc_min_frac=0.0,
+                soc_max_frac=1.0,
+                soc_init_frac=1.0,
+                soc_end_frac=0.0,
+            ),
         )
-        dist = np.array([
-            [0.0, 10.0, 110.0],
-            [10.0, 0.0, 100.0],
-            [110.0, 100.0, 0.0],
-        ])
+        dist = np.array(
+            [
+                [0.0, 10.0, 110.0],
+                [10.0, 0.0, 100.0],
+                [110.0, 100.0, 0.0],
+            ]
+        )
         dur = dist / 1.0
         elev = np.zeros(n)
         inst = Instance(
             metadata={"routing_provider": "euclidean"},
-            depot=depot, customers=customers, stations=stations, vehicles=vehicles,
-            distance_m=dist, duration_s=dur, elevation_m=elev,
-            elevation_delta_m=None, temperature_c=None,
+            depot=depot,
+            customers=customers,
+            stations=stations,
+            vehicles=vehicles,
+            distance_m=dist,
+            duration_s=dur,
+            elevation_m=elev,
+            elevation_delta_m=None,
+            temperature_c=None,
         )
         corridor = build_corridor_table(inst)
         # D0(0)->C1(1): via station(2) = 110+100=210, direct=10, ratio=21.0 > 1.4

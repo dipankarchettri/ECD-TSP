@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Dynamic EVRP simulator — run a dynamic experiment from the command line."""
+
 from __future__ import annotations
 
 import sys
@@ -7,6 +8,7 @@ import sys
 
 def main() -> int:
     import argparse
+
     p = argparse.ArgumentParser()
     p.add_argument("--config", required=True, help="path to experiment YAML")
     args = p.parse_args()

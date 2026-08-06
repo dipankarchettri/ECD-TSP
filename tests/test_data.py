@@ -428,8 +428,7 @@ class TestInstanceRoundTrip:
 
     def test_equals_detects_difference(self, small_instance):
         """Different metadata should fail equals."""
-        d = {k: v for k, v in small_instance.__dict__.items()
-             if not k.startswith("_")}
+        d = {k: v for k, v in small_instance.__dict__.items() if not k.startswith("_")}
         d["metadata"] = {"seed": 99}
         assert not small_instance.equals(Instance(**d))
 

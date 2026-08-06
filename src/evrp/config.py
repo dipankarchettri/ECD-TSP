@@ -47,13 +47,34 @@ class SolverConfig(BaseModel):
 
 
 class GAConfig(BaseModel):
+    """GA configuration — Milestone 5 plain GA.
+
+    Termination is a wall-clock budget. Generations field kept as a hard
+    ceiling so a hung run doesn't run forever; budget_seconds wins when
+    reached first.
+
+    `c_vehicle` is the per-vehicle cost term in fitness. For Solomon-class
+    benchmarks the published objective is hierarchical (minimise vehicles
+    first, then distance), so c_vehicle must be large enough that removing
+    one vehicle beats any plausible distance improvement. For C101 with
+    distances in the hundreds of units, c_vehicle = 1000 dominates >>100
+    distance changes, giving the GA lexicographic pressure on vehicles.
+    Ratio c_vehicle / max(typical distance) ≈ 1000 / 1000 ≈ 1.0 in
+    dimensionless units, which is the standard trick.
+    """
+
     population_size: int
-    generations: int
-    crossover_rate: float = 0.8
-    mutation_rate: float = 0.2
-    elite_count: int = 10
-    local_search_rate: float = 0.3
+    offspring_per_generation: int
+    p_mutation: float = 0.10
+    crossover_rate: float = 0.85
+    tournament_size: int = 3
+    elite_count: int = 1
+    budget_seconds: float = 60.0
+    restart_threshold: int = 2000
+    max_generations: int = 100_000
     seed: int = 42
+    c_vehicle: float = 1000.0
+    nn_seed_fraction: float = 0.25
 
 
 class SimulatorConfig(BaseModel):

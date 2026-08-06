@@ -36,12 +36,15 @@ solver:
   charging_model: "linear"  # "linear" or "pwl"
 
 ga:
-  population_size: 100
-  generations: 500
-  crossover_rate: 0.8
-  mutation_rate: 0.2
-  elite_count: 10
-  local_search_rate: 0.3
+  population_size: 25
+  offspring_per_generation: 40
+  p_mutation: 0.10
+  crossover_rate: 0.85
+  tournament_size: 3
+  elite_count: 1
+  budget_seconds: 60
+  restart_threshold: 2000
+  max_generations: 100000
   seed: 42
 
 simulator:

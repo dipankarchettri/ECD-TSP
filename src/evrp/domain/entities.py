@@ -125,12 +125,10 @@ class Instance:
         # N_customers+1..N-1 (stations). Don't import verifier ordering here.
         n_customers = len(self.customers)
         self._customers_by_id: dict[int, Customer] = {
-            1 + i: self.customers[i]
-            for i in range(len(self.customers))
+            1 + i: self.customers[i] for i in range(len(self.customers))
         }
         self._stations_by_id: dict[int, Station] = {
-            1 + n_customers + j: self.stations[j]
-            for j in range(len(self.stations))
+            1 + n_customers + j: self.stations[j] for j in range(len(self.stations))
         }
 
     def customers_by_id(self, node_id: int) -> Customer:

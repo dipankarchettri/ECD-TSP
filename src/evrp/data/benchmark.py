@@ -134,8 +134,10 @@ def parse_solomon(path: str | Path) -> Instance:
         for j in range(n):
             if i != j:
                 dist[i, j] = _euclidean_dist(
-                    node_coords[i].lat, node_coords[i].lon,
-                    node_coords[j].lat, node_coords[j].lon,
+                    node_coords[i].lat,
+                    node_coords[i].lon,
+                    node_coords[j].lat,
+                    node_coords[j].lon,
                 )
 
     # Abstract units: duration == distance
@@ -155,7 +157,6 @@ def parse_solomon(path: str | Path) -> Instance:
     assert vehicle.soc_max_frac == 1.0
     assert vehicle.soc_init_frac == 1.0
     assert vehicle.soc_end_frac == 0.0
-    energy_model = _benchmark_energy_model(1.0)
 
     metadata = {
         "source": "solomon",
@@ -164,8 +165,7 @@ def parse_solomon(path: str | Path) -> Instance:
         "n_vehicles": n_vehicles,
         "routing_provider": "euclidean",
         "elevation_mode": "none",
-        "energy_model": energy_model.__class__.__name__,
-        "energy_rate": energy_model.rate,
+        "energy_model": None,
         "id_map": {i: str(i) for i in range(n)},
     }
 
@@ -239,16 +239,18 @@ def parse_schneider(path: str | Path) -> Instance:
         parts = line.split()
         if len(parts) < 7:
             continue
-        nodes_raw.append({
-            "name": parts[0],
-            "type": parts[1],
-            "x": float(parts[2]),
-            "y": float(parts[3]),
-            "demand": float(parts[4]),
-            "ready": float(parts[5]),
-            "due": float(parts[6]),
-            "service": float(parts[7]) if len(parts) > 7 else 0.0,
-        })
+        nodes_raw.append(
+            {
+                "name": parts[0],
+                "type": parts[1],
+                "x": float(parts[2]),
+                "y": float(parts[3]),
+                "demand": float(parts[4]),
+                "ready": float(parts[5]),
+                "due": float(parts[6]),
+                "service": float(parts[7]) if len(parts) > 7 else 0.0,
+            }
+        )
 
     # Separate by type — keep original order for id_map
     depot_nodes = [n for n in nodes_raw if n["type"] == "d"]
@@ -291,17 +293,19 @@ def parse_schneider(path: str | Path) -> Instance:
     n = 1 + n_customers + n_stations
 
     # Build coordinates in OUR order: depot, customers, stations
-    all_coords: list[LatLon] = [depot.coords] + [c.coords for c in customers] + [
-        s.coords for s in stations
-    ]
+    all_coords: list[LatLon] = (
+        [depot.coords] + [c.coords for c in customers] + [s.coords for s in stations]
+    )
 
     dist = np.zeros((n, n))
     for i in range(n):
         for j in range(n):
             if i != j:
                 dist[i, j] = _euclidean_dist(
-                    all_coords[i].lat, all_coords[i].lon,
-                    all_coords[j].lat, all_coords[j].lon,
+                    all_coords[i].lat,
+                    all_coords[i].lon,
+                    all_coords[j].lat,
+                    all_coords[j].lon,
                 )
 
     # Verifier: getTravelTime = getTravelDistance regardless of v

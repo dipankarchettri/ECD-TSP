@@ -1,0 +1,13 @@
+# Genetic algorithm configuration.
+# Loaded by the GA engine; overridden by the [ga] block in experiment configs.
+
+population_size: 25
+offspring_per_generation: 40
+p_mutation: 0.10
+crossover_rate: 0.85
+tournament_size: 3
+elite_count: 1
+budget_seconds: 60
+restart_threshold: 2000
+max_generations: 100000
+seed: 42

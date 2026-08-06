@@ -20,9 +20,7 @@ def build_corridor_table(
     dist = instance.distance_m
     station_ids = [s.id for s in instance.stations]
     n = len(dist)
-    corridor: list[list[list[int]]] = [
-        [[] for _ in range(n)] for _ in range(n)
-    ]
+    corridor: list[list[list[int]]] = [[[] for _ in range(n)] for _ in range(n)]
     for i in range(n):
         for j in range(n):
             if i == j:
@@ -32,8 +30,7 @@ def build_corridor_table(
                 continue
             cutoff = (1.0 + delta) * direct
             corridor[i][j] = [
-                sid for sid in station_ids
-                if dist[i, sid] + dist[sid, j] <= cutoff
+                sid for sid in station_ids if dist[i, sid] + dist[sid, j] <= cutoff
             ]
     return corridor
 
@@ -90,8 +87,15 @@ def insert_stations(
             else:
                 arc_elev = 0.0
             energy = energy_model.arc_energy(
-                Arc(prev, curr, float(dist[prev, curr]), float(dur[prev, curr]), arc_elev),
-                payload_kg, temp_c,
+                Arc(
+                    prev,
+                    curr,
+                    float(dist[prev, curr]),
+                    float(dur[prev, curr]),
+                    arc_elev,
+                ),
+                payload_kg,
+                temp_c,
             )
             soc_kwh -= energy
 
@@ -111,8 +115,15 @@ def insert_stations(
                     else:
                         nxt_elev = 0.0
                     needed = energy_model.arc_energy(
-                        Arc(curr, nxt, float(dist[curr, nxt]), float(dur[curr, nxt]), nxt_elev),
-                        payload_kg, temp_c,
+                        Arc(
+                            curr,
+                            nxt,
+                            float(dist[curr, nxt]),
+                            float(dur[curr, nxt]),
+                            nxt_elev,
+                        ),
+                        payload_kg,
+                        temp_c,
                     )
                 else:
                     needed = 0.0
@@ -129,7 +140,9 @@ def insert_stations(
         if not candidates:
             return None  # unfixable
 
-        best = _pick_station(violation_prev, violation_next, candidates, dist, stations, scorer)
+        best = _pick_station(
+            violation_prev, violation_next, candidates, dist, stations, scorer
+        )
         route.insert(violation_pos, best)
 
     return route
@@ -152,8 +165,10 @@ def _pick_station(
     if scorer == "power_aware":
         return min(
             candidates,
-            key=lambda s: (dist[prev, s] + dist[s, next_node] - dist[prev, next_node])
-            / max(stations[s].power_kw, 1e-9),
+            key=lambda s: (
+                (dist[prev, s] + dist[s, next_node] - dist[prev, next_node])
+                / max(stations[s].power_kw, 1e-9)
+            ),
         )
     if scorer == "dual_guided":
         raise NotImplementedError("dual_guided scorer requires LP duals (Milestone 7)")

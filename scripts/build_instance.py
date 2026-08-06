@@ -2,8 +2,10 @@
 
 Usage:
     python scripts/build_instance.py configs/bengaluru.yaml
-    python scripts/build_instance.py configs/bengaluru.yaml --provider haversine --no-elevation
+    python scripts/build_instance.py configs/bengaluru.yaml \
+        --provider haversine --no-elevation
 """
+
 from __future__ import annotations
 
 import argparse
@@ -22,13 +24,24 @@ logger = logging.getLogger(__name__)
 def main() -> int:
     ap = argparse.ArgumentParser(description="Build an EVRP instance and render a map.")
     ap.add_argument("config", type=Path, help="Path to YAML config file")
-    ap.add_argument("--provider", choices=["osrm", "haversine"], default="osrm",
-                    help="Routing provider (haversine = explicit opt-in, no OSRM)")
-    ap.add_argument("--no-elevation", action="store_true",
-                    help="Skip elevation computation (explicit opt-in)")
+    ap.add_argument(
+        "--provider",
+        choices=["osrm", "haversine"],
+        default="osrm",
+        help="Routing provider (haversine = explicit opt-in, no OSRM)",
+    )
+    ap.add_argument(
+        "--no-elevation",
+        action="store_true",
+        help="Skip elevation computation (explicit opt-in)",
+    )
     args = ap.parse_args()
 
-    instance = build_instance(args.config, provider=args.provider, elevation=not args.no_elevation)
+    instance = build_instance(
+        args.config,
+        provider=args.provider,
+        elevation=not args.no_elevation,
+    )
     out_dir = data_instances_dir()
     path = save_instance(instance, out_dir)
     logger.info("Instance filename: %s", path.name)
