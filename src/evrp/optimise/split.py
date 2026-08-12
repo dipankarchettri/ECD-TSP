@@ -21,6 +21,8 @@ def prins_split(
     energy_model: EnergyModel | None,
     vehicle: Vehicle,
     stations: dict[int, object],
+    relaxed: bool = False,
+    omega_tw: float = 1.0,
 ) -> tuple[list[list[int]], float]:
     """Split a giant tour into optimal routes.
 
@@ -29,6 +31,10 @@ def prins_split(
     giant_tour : permutation of CUSTOMER IDs only (no depot at either end).
     instance, energy_model, vehicle : problem specification
     stations : station dict (empty for Solomon instances)
+    relaxed : when True, TW violations are admitted at a penalty of
+        omega_tw * lateness instead of rejecting the arc. Capacity and
+        SoC hard-floors remain strict. Default False (strict mode).
+    omega_tw : penalty weight for TW lateness when relaxed=True.
 
     Returns
     -------
@@ -114,7 +120,7 @@ def prins_split(
                 E = max(tw_starts[j] - delta, E) - deltaWT
                 L = min(M, tw_ends[j] - delta, L) + deltaTW
 
-            if TW > 0:
+            if TW > 0 and not relaxed:
                 break
 
             # ---- Capacity ----
@@ -160,6 +166,9 @@ def prins_split(
                 if not result.feasible:
                     continue
                 arc_cost = result.cost.distance
+
+            if TW > 0:
+                arc_cost += TW * omega_tw
 
             if dist_table[i] + arc_cost < dist_table[j + 1]:
                 dist_table[j + 1] = dist_table[i] + arc_cost

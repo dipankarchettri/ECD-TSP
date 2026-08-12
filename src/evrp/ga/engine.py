@@ -1,9 +1,10 @@
-"""GA engine — main loop from docs/04 §4.8.
+"""GA engine — main loop from docs/04 sec 4.8.
 
 Termination: wall-clock budget (primary) and stall count (secondary).
 Optional seed population for warm-start (M11).
 
-T0 evaluation only in this milestone. T1/T2 cascaded later.
+Milestone 6 features: local search, biased fitness (BPD), adaptive penalties,
+two sub-populations (feasible/infeasible), relaxed Split mode.
 """
 
 from __future__ import annotations
@@ -17,10 +18,20 @@ from evrp.config import GAConfig
 from evrp.domain.entities import Instance, Vehicle
 from evrp.domain.solution import CostBreakdown
 from evrp.ga.chromosome import Chromosome
-from evrp.ga.operators import mutate, order_crossover
-from evrp.ga.population import Individual, Population
+from evrp.ga.local_search import local_search
+from evrp.ga.neighbourhood import build_nn_lists
+from evrp.ga.population import (
+    BiasedFitnessPopulation,
+    Individual,
+    distinct_decoded_solutions,
+    mean_pairwise_bpd,
+)
 from evrp.model.energy import EnergyModel
-from evrp.optimise.evaluator import EvaluationResult, evaluate_route
+from evrp.optimise.evaluator import (
+    EvaluationResult,
+    compute_routes_cost,
+    evaluate_route,
+)
 from evrp.optimise.split import prins_split
 
 
@@ -36,15 +47,21 @@ def _evaluate_chromosome(
     vehicle: Vehicle,
     energy_model: EnergyModel | None,
     stations: dict[int, object],
+    omega_cap: float = 1.0,
+    omega_tw: float = 1.0,
+    omega_soc: float = 1.0,
+    relaxed: bool = False,
 ) -> tuple[EvaluationResult, int]:
     """Split + T0 evaluate a chromosome.
 
-    Returns (EvaluationResult, n_vehicles).  The EvaluationResult holds the
-    cost/penalty/feasibility; n_vehicles feeds the cost-weighted fitness.
+    When relaxed=True, time-window violations are admitted at omega_tw penalty
+    instead of rejecting the arc. Capacity and SoC hard-floors remain strict.
     """
+    relaxed_flag = relaxed and (omega_tw > 0.0)
     try:
         routes, split_cost = prins_split(
-            chrom.genes, instance, energy_model, vehicle, stations
+            chrom.genes, instance, energy_model, vehicle, stations,
+            relaxed=relaxed_flag, omega_tw=omega_tw,
         )
     except ValueError:
         routes = []
@@ -70,6 +87,7 @@ def _evaluate_chromosome(
             ),
             n_vehicles,
         )
+
     station_map = {s.id: s for s in instance.stations}
     total_distance = 0.0
     total_time = 0.0
@@ -85,9 +103,9 @@ def _evaluate_chromosome(
         total_distance += result.cost.distance
         total_time += result.cost.time
         total_energy += result.cost.energy
-        total_penalty_tw += result.cost.penalty_tw
-        total_penalty_capacity += result.cost.penalty_capacity
-        total_penalty_soc += result.cost.penalty_soc
+        total_penalty_tw += omega_tw * result.violations["time_window"]
+        total_penalty_capacity += omega_cap * result.violations["capacity"]
+        total_penalty_soc += omega_soc * result.violations["soc"]
         if not result.feasible:
             feasible = False
     cost = CostBreakdown(
@@ -118,14 +136,15 @@ def run_ga(
     config: GAConfig,
     seed: int = 42,
     seed_population: list[Chromosome] | None = None,
-) -> tuple[list[list[int]], float, int, int]:
-    """Run the GA. See docs/04 §4.8.
+) -> tuple[list[list[int]], float, int, int, dict]:
+    """Run the GA. See docs/04 sec 4.8.
 
-    Returns (best_routes, best_cost, generations, n_evaluations).
+    Returns (best_routes, best_cost, generations, n_evaluations, diagnostics).
+    diagnostics = {"ls_time_share": ..., "feasible_fractions": [...], ...}
     """
     n_customers = len(instance.customers)
     if n_customers == 0:
-        return [], 0.0, 0, 0
+        return [], 0.0, 0, 0, {}
 
     mu = config.population_size
     lam = config.offspring_per_generation
@@ -136,8 +155,39 @@ def run_ga(
     budget = config.budget_seconds
     restart_thresh = config.restart_threshold
     max_gens = config.max_generations
+    use_ls = config.use_local_search
+    p_ls = config.p_ls
+    ls_max_evals = config.ls_max_evals
+    use_bf = config.use_biased_fitness
+    n_elite = config.n_elite
+    n_close = config.n_close
+    use_subpops = config.use_subpops_and_adaptive
+    target_ff = config.target_feasible_frac
+    adapt_interval = config.penalty_adapt_interval
+    omega_min = config.omega_min
+    omega_max = config.omega_max
 
-    pop = Population(max_size=mu + lam)
+    # Adaptive penalty state
+    omega_cap = config.omega_cap
+    omega_tw = config.omega_tw
+    omega_soc = config.omega_soc
+    relaxed = use_subpops
+
+    pop = BiasedFitnessPopulation(max_size=mu + lam)
+
+    # Precompute granular neighbourhoods
+    customer_ids = list(range(1, n_customers + 1))
+    nn_lists = build_nn_lists(instance.distance_m, customer_ids, gamma=20)
+
+    # Diagnostics
+    t_ls_total = 0.0
+    t_ga_start = time.perf_counter()
+    feasible_fractions: list[float] = []
+    omega_tw_trajectory: list[float] = []
+    pool_feasible_sizes: list[int] = []
+    pool_infeasible_sizes: list[int] = []
+    adapt_events: list[dict] = []
+    diversity_snapshots: list[dict] = []
 
     n_seeds = len(seed_population) if seed_population else 0
     nn_count = int(round(mu * config.nn_seed_fraction))
@@ -156,32 +206,39 @@ def run_ga(
         else:
             chrom = Chromosome.random(n_customers, _rng(seed, "init", i))
         eval_result, n_vehicles = _evaluate_chromosome(
-            chrom, instance, vehicle, energy_model, stations
+            chrom, instance, vehicle, energy_model, stations,
+            omega_cap=omega_cap, omega_tw=omega_tw, omega_soc=omega_soc,
+            relaxed=relaxed,
         )
-        pop.insert(Individual(chrom, eval_result, n_vehicles, config))
+        pop.insert(Individual(chrom, eval_result, n_vehicles, config,
+                              instance=instance, vehicle=vehicle,
+                              energy_model=energy_model,
+                              station_map={s.id: s for s in instance.stations}))
+
+    if use_bf:
+        pop.recompute_biased_fitness(n_elite, n_close)
 
     best_individual = pop.best
     assert best_individual is not None
     print(
-        f"  [gen   0] best={best_individual.fitness:.2f} "
+        f"  [gen   0] best={best_individual.cost:.2f} "
         f"veh={best_individual.n_vehicles} pop_size={len(pop)}"
     )
 
     gens_no_improve = 0
     generation = 0
     n_evaluations = mu
-    t0 = time.perf_counter()
     offspring_idx = 0
 
-    while generation < max_gens and (time.perf_counter() - t0) < budget:
+    while generation < max_gens and (time.perf_counter() - t_ga_start) < budget:
         for _ in range(lam):
-            if (time.perf_counter() - t0) >= budget:
+            if (time.perf_counter() - t_ga_start) >= budget:
                 break
 
             rng_a = _rng(seed, "select", generation * lam + offspring_idx)
             rng_b = _rng(seed, "select", generation * lam + offspring_idx + lam)
-            parent_a = pop.tournament_select(tourn_k, rng_a)
-            parent_b = pop.tournament_select(tourn_k, rng_b)
+            parent_a = pop.tournament_select_mixed(tourn_k, rng_a)
+            parent_b = pop.tournament_select_mixed(tourn_k, rng_b)
 
             rng_cross = _rng(seed, "crossover", generation * lam + offspring_idx)
             if rng_cross.random() < p_cross:
@@ -191,8 +248,6 @@ def run_ga(
             else:
                 child = parent_a.chromosome.copy()
 
-            # When both parents are identical, OX produces the parent
-            # unchanged. Force mutation so the child is actually new.
             if (
                 parent_a.chromosome.genes == parent_b.chromosome.genes
                 and tuple(child.genes) == tuple(parent_a.chromosome.genes)
@@ -204,59 +259,189 @@ def run_ga(
                 child = mutate(child, p_mut, rng_mut)
 
             eval_result, n_vehicles = _evaluate_chromosome(
-                child, instance, vehicle, energy_model, stations
+                child, instance, vehicle, energy_model, stations,
+                omega_cap=omega_cap, omega_tw=omega_tw, omega_soc=omega_soc,
+                relaxed=relaxed,
             )
             n_evaluations += 1
-            pop.insert(Individual(child, eval_result, n_vehicles, config))
+            ind = Individual(child, eval_result, n_vehicles, config,
+                             instance=instance, vehicle=vehicle,
+                             energy_model=energy_model,
+                             station_map={s.id: s for s in instance.stations})
+
+            # Local search on offspring
+            if use_ls and rng_cross.random() < p_ls and ind.feasible:
+                existing_routes = prins_split(
+                    child.genes, instance, energy_model, vehicle, stations,
+                    relaxed=relaxed, omega_tw=omega_tw,
+                )[0]
+                if existing_routes:
+                    improved_routes, ls_cost, ls_time = local_search(
+                        child, existing_routes,
+                        instance, vehicle, energy_model, stations,
+                        nn_lists, c_vehicle=config.c_vehicle,
+                        max_evals=ls_max_evals,
+                    )
+                    t_ls_total += ls_time
+                    if ls_cost < ind.cost:
+                        # Build a chromosome from improved routes before evaluating
+                        ls_genes = _routes_to_chromosome(improved_routes)
+                        ls_chrom = Chromosome(ls_genes)
+                        ls_eval, ls_nv = _evaluate_chromosome(
+                            ls_chrom, instance, vehicle, energy_model, stations,
+                            omega_cap=omega_cap, omega_tw=omega_tw, omega_soc=omega_soc,
+                            relaxed=relaxed,
+                        )
+                        ind = Individual(
+                            ls_chrom, ls_eval, ls_nv, config,
+                            instance=instance, vehicle=vehicle,
+                            energy_model=energy_model,
+                            station_map={s.id: s for s in instance.stations},
+                            cached_routes=improved_routes,
+                            cached_routes_cost=ls_cost,
+                        )
+                        n_evaluations += 1
+
+            pop.insert(ind)
             offspring_idx += 1
 
         offspring_idx = 0
         generation += 1
 
+        # Diversity snapshots at specified generations
+        if generation in (25, 50, 100):
+            all_pop = list(pop)
+            unique_genes = set(tuple(ind.chromosome.genes) for ind in all_pop)
+            diversity_snapshots.append(dict(
+                gen=generation,
+                unique=len(unique_genes),
+                mean_bpd=mean_pairwise_bpd(all_pop),
+                distinct_decoded=distinct_decoded_solutions(all_pop),
+            ))
+
+        if use_bf:
+            pop.recompute_biased_fitness(n_elite, n_close)
+
+        # Adaptive penalties
+        if use_subpops and generation % adapt_interval == 0:
+            ff = pop.feasible_fraction
+            old_omega_tw = omega_tw
+            if ff < target_ff - 0.05:
+                omega_cap = min(omega_max, omega_cap * 1.2)
+                omega_tw = min(omega_max, omega_tw * 1.2)
+                omega_soc = min(omega_max, omega_soc * 1.2)
+                adapt_events.append(dict(
+                    gen=generation, ff=ff, old=old_omega_tw,
+                    new=omega_tw, direction="up"))
+            elif ff > target_ff + 0.05:
+                omega_cap = max(omega_min, omega_cap / 1.2)
+                omega_tw = max(omega_min, omega_tw / 1.2)
+                omega_soc = max(omega_min, omega_soc / 1.2)
+                adapt_events.append(dict(
+                    gen=generation, ff=ff, old=old_omega_tw,
+                    new=omega_tw, direction="down"))
+
+        # Logging every 100 gens
+        if generation % 100 == 0:
+            ff = pop.feasible_fraction
+            feasible_fractions.append(ff)
+            omega_tw_trajectory.append(omega_tw)
+            pool_feasible_sizes.append(len(pop.feasible))
+            pool_infeasible_sizes.append(len(pop.infeasible))
+            t_so_far = time.perf_counter() - t_ga_start
+            ls_share = t_ls_total / t_so_far if t_so_far > 0 else 0.0
+            current_best = pop.best
+            best_cost_str = f"{current_best.cost:.2f}" if current_best else "inf"
+            print(
+                f"  [gen {generation:4d}] best={best_cost_str} "
+                f"veh={current_best.n_vehicles if current_best else '?'} "
+                f"ff={ff:.2f} "
+                f"omega_tw={omega_tw:.1f} "
+                f"ls_share={ls_share:.2f}"
+            )
+
         current_best = pop.best
-        if current_best is not None and current_best.fitness < best_individual.fitness:
+        if current_best is not None and current_best.cost < best_individual.cost:
             best_individual = current_best
             gens_no_improve = 0
         else:
             gens_no_improve += 1
 
-        if generation % 50 == 0:
-            distinct = len({tuple(ind.chromosome.genes) for ind in pop})
-            print(
-                f"  [gen {generation:4d}] best={best_individual.fitness:.2f} "
-                f"veh={best_individual.n_vehicles} "
-                f"distinct_in_pop={distinct}/{len(pop)} "
-                f"no_improve={gens_no_improve}"
-            )
-
         if gens_no_improve >= restart_thresh:
             pop = _diversify(
                 pop, instance, vehicle, energy_model, stations,
                 mu, elite_n, seed, generation,
+                relaxed=relaxed, omega_cap=omega_cap, omega_tw=omega_tw,
+                omega_soc=omega_soc, config=config,
             )
+            if use_bf:
+                pop.recompute_biased_fitness(n_elite, n_close)
             best_individual = pop.best
             gens_no_improve = 0
 
-    best_routes, _ = prins_split(
-        best_individual.chromosome.genes, instance, energy_model, vehicle, stations
-    )
-    station_map = {s.id: s for s in instance.stations}
-    total_cost = 0.0
-    for route in best_routes:
-        result = evaluate_route(route, instance, energy_model, vehicle, station_map)
-        total_cost += (
-            config.c_vehicle
-            + result.cost.distance
-            + result.cost.energy
-            + result.cost.time
-            + result.cost.penalty
+    # Final solution: prefer cached routes if LS ran
+    if best_individual.cached_routes:
+        best_routes = best_individual.cached_routes
+    else:
+        best_routes, _ = prins_split(
+            best_individual.chromosome.genes, instance, energy_model, vehicle, stations,
+            relaxed=relaxed, omega_tw=omega_tw,
         )
 
-    return best_routes, total_cost, generation, n_evaluations
+    # Use cached cost if LS ran (already includes full formula);
+    # otherwise recompute from the best individual's routes.
+    if best_individual.cached_routes_cost is not None:
+        total_cost = best_individual.cached_routes_cost
+    else:
+        station_map = {s.id: s for s in instance.stations}
+        total_cost = compute_routes_cost(
+            best_routes, instance, station_map, energy_model, vehicle,
+            c_vehicle=config.c_vehicle,
+        )
+
+    # Final diversity snapshot
+    all_pop = list(pop)
+    unique_genes = set(tuple(ind.chromosome.genes) for ind in all_pop)
+    diversity_snapshots.append(dict(
+        gen=generation,
+        unique=len(unique_genes),
+        mean_bpd=mean_pairwise_bpd(all_pop),
+        distinct_decoded=distinct_decoded_solutions(all_pop),
+    ))
+
+    wall = time.perf_counter() - t_ga_start
+    ls_share = t_ls_total / wall if wall > 0 else 0.0
+
+    diagnostics = {
+        "ls_time_share": ls_share,
+        "t_ls_total": t_ls_total,
+        "wall_time": wall,
+        "feasible_fractions": feasible_fractions,
+        "omega_tw_trajectory": omega_tw_trajectory,
+        "pool_feasible_sizes": pool_feasible_sizes,
+        "pool_infeasible_sizes": pool_infeasible_sizes,
+        "adapt_events": adapt_events,
+        "diversity_snapshots": diversity_snapshots,
+        "omega_cap_final": omega_cap,
+        "omega_tw_final": omega_tw,
+        "omega_soc_final": omega_soc,
+    }
+
+    return best_routes, total_cost, generation, n_evaluations, diagnostics
+
+
+def _routes_to_chromosome(routes: list[list[int]]) -> list[int]:
+    """Encode routes back into a giant tour (strip depots, concatenate)."""
+    genes: list[int] = []
+    for route in routes:
+        for node in route:
+            if node != 0:
+                genes.append(node)
+    return genes
 
 
 def _diversify(
-    pop: Population,
+    pop: BiasedFitnessPopulation,
     instance: Instance,
     vehicle: Vehicle,
     energy_model: EnergyModel | None,
@@ -265,12 +450,20 @@ def _diversify(
     elite_n: int,
     base_seed: int,
     generation: int,
-) -> Population:
+    relaxed: bool = False,
+    omega_cap: float = 1.0,
+    omega_tw: float = 1.0,
+    omega_soc: float = 1.0,
+    config: GAConfig | None = None,
+) -> BiasedFitnessPopulation:
     """Restart: keep elites, replace rest with perturbed copies."""
-    new_pop = Population(max_size=mu)
-    elites = pop.individuals[:elite_n]
+    new_pop = BiasedFitnessPopulation(max_size=mu)
+    elites = pop.feasible[:elite_n] if pop.feasible else pop.infeasible[:elite_n]
     for elite in elites:
-        new_pop.insert(Individual(elite.chromosome.copy(), elite.evaluation))
+        new_pop.insert(Individual(elite.chromosome.copy(), elite.evaluation,
+                                  instance=elite.instance, vehicle=elite.vehicle,
+                                  energy_model=elite.energy_model,
+                                  station_map=elite.station_map))
 
     i = 0
     while len(new_pop) < mu:
@@ -278,13 +471,22 @@ def _diversify(
         src = elites[i % len(elites)]
         child = mutate(src.chromosome, 0.5, rng)
         child = mutate(child, 0.5, rng)
-        eval_result = _evaluate_chromosome(
-            child, instance, vehicle, energy_model, stations
+        eval_result, n_vehicles = _evaluate_chromosome(
+            child, instance, vehicle, energy_model, stations,
+            omega_cap=omega_cap, omega_tw=omega_tw, omega_soc=omega_soc,
+            relaxed=relaxed,
         )
-        new_pop.insert(Individual(child, eval_result))
+        new_pop.insert(Individual(child, eval_result, n_vehicles, config,
+                                  instance=instance, vehicle=vehicle,
+                                  energy_model=energy_model,
+                                  station_map={s.id: s for s in instance.stations}))
         i += 1
 
     return new_pop
 
+
+# Lazy import to avoid circular imports
+# local_search -> split -> evaluator -> engine
+from evrp.ga.operators import mutate, order_crossover  # noqa: E402
 
 __all__ = ["run_ga"]

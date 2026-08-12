@@ -11,3 +11,26 @@ budget_seconds: 60
 restart_threshold: 2000
 max_generations: 100000
 seed: 42
+c_vehicle: 1000.0
+nn_seed_fraction: 0.25
+
+# Milestone 6: local search
+use_local_search: false
+p_ls: 0.20
+ls_max_evals: 200
+ls_time_share_warn: 0.50
+
+# Milestone 6: biased fitness
+use_biased_fitness: false
+n_elite: 8
+n_close: 5
+
+# Milestone 6: sub-populations and adaptive penalties
+use_subpops_and_adaptive: false
+target_feasible_frac: 0.20
+omega_cap: 500.0
+omega_tw: 1.0
+omega_soc: 500.0
+omega_min: 1.0
+omega_max: 10000.0
+penalty_adapt_interval: 100

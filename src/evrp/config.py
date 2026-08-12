@@ -75,6 +75,24 @@ class GAConfig(BaseModel):
     seed: int = 42
     c_vehicle: float = 1000.0
     nn_seed_fraction: float = 0.25
+    # Milestone 6: local search
+    use_local_search: bool = False
+    p_ls: float = 0.20
+    ls_max_evals: int = 200
+    ls_time_share_warn: float = 0.50
+    # Milestone 6: biased fitness
+    use_biased_fitness: bool = False
+    n_elite: int = 8
+    n_close: int = 5
+    # Milestone 6: sub-populations and adaptive penalties
+    use_subpops_and_adaptive: bool = False
+    target_feasible_frac: float = 0.20
+    omega_cap: float = 500.0
+    omega_tw: float = 1.0
+    omega_soc: float = 500.0
+    omega_min: float = 1.0
+    omega_max: float = 10000.0
+    penalty_adapt_interval: int = 100
 
 
 class SimulatorConfig(BaseModel):

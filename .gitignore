@@ -30,6 +30,9 @@ notebooks/
 *.osrm*
 src/data/
 
+# Local Claude Code settings (machine-specific gateway/key)
+.claude/settings.json
+
 # Frontend dependencies and build output
 frontend/node_modules/
 frontend/dist/

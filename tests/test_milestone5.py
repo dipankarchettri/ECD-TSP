@@ -182,7 +182,7 @@ class TestPopulation:
             )
             pop.insert(Individual(chrom, eval_result))
         assert len(pop) == 5
-        assert pop.best.fitness == 0.0
+        assert pop.best.cost == 0.0
 
     def test_tournament_select(self):
         pop = Population(max_size=10)
@@ -197,7 +197,7 @@ class TestPopulation:
                 charge_kwh={},
             )
             pop.insert(Individual(chrom, eval_result))
-        selected = pop.tournament_select(3, rng)
+        selected = pop.tournament_select_mixed(3, rng)
         assert selected is not None
         assert isinstance(selected, Individual)
 
@@ -216,10 +216,10 @@ class TestEngine:
     def test_seed_reproducibility(self):
         inst = _small_instance()
         config = _ga_config(budget=2.0)
-        routes_a, cost_a, _, _ = run_ga(
+        routes_a, cost_a, _, _, _ = run_ga(
             inst, inst.vehicles[0], None, {}, config, seed=42
         )
-        routes_b, cost_b, _, _ = run_ga(
+        routes_b, cost_b, _, _, _ = run_ga(
             inst, inst.vehicles[0], None, {}, config, seed=42
         )
         assert cost_a == pytest.approx(cost_b)
@@ -240,7 +240,7 @@ class TestEngine:
             seed=42,
         )
         t0 = time.perf_counter()
-        routes, cost, gens, evals = run_ga(
+        routes, cost, gens, evals, _ = run_ga(
             inst, inst.vehicles[0], None, {}, config, seed=42
         )
         wall = time.perf_counter() - t0
@@ -261,7 +261,7 @@ class TestEngine:
             seed=42,
         )
         t0 = time.perf_counter()
-        routes, cost, gens, evals = run_ga(
+        routes, cost, gens, evals, _ = run_ga(
             inst, inst.vehicles[0], None, {}, config, seed=42
         )
         wall = time.perf_counter() - t0
@@ -288,7 +288,7 @@ class TestEngine:
             restart_threshold=2000,
             seed=42,
         )
-        routes, cost, gens, evals = run_ga(
+        routes, cost, gens, evals, _ = run_ga(
             inst, inst.vehicles[0], None, {}, config, seed=42
         )
         # Capacity must never violate (energy=None → no payload impact)

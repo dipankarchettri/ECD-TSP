@@ -165,3 +165,102 @@ close the remaining 30-40% vehicle gap and stabilise the distance gap.
 | `src/evrp/ga/engine.py` | `_evaluate_chromosome` returns `(EvaluationResult, n_vehicles)`; initial population seeded with NN individuals; force-mutation when parents identical; gen0 and per-50-gen logging; final cost uses weighted formula |
 | `configs/ga.yaml` | (unchanged — inherits defaults from default.yaml) |
 | `scripts/run_static.py` | Added `--c-vehicle` CLI override for parameter sweeps |
+
+---
+
+## M6: Local search, biased fitness, adaptive penalties
+
+### Defect 5: Two cost formulas ranked one population
+
+**What was wrong:** `Individual.cost` had two code paths. When `cached_routes`
+was set (after local search improved the routes), it returned
+`cached_routes_cost = _route_distance(routes, dist) + c_vehicle * len(routes)`
+— distance + vehicle term only, **no energy, no time, no penalties**. When
+`cached_routes` was None, it returned
+`c_vehicle * n_vehicles + distance + energy + time + omega-weighted penalties`.
+
+Two different formulas for the same ranking. The cached path was computed in
+`local_search.py:337` and set in `engine.py:287`.
+
+**Why it mattered:** Cached and non-cached individuals were ranked by
+different objectives. A high-time solution cached by local search could rank
+higher than a lower-time solution not yet cached, purely because time was
+invisible to the cached formula. This biased population survival, parent
+selection, and the adaptive-penalty trajectory.
+
+**Fix:** Added `compute_routes_cost()` in `evaluator.py` as the single
+authoritative cost function. Both paths now call it. Cached path stores the
+result in `cached_routes_cost`; non-cached path uses the same formula.
+
+**Impact:** Local search (baseline and +ls) unchanged — cached uniformly
+before and after. Biased fitness and adaptive penalties changed through
+selection ranking: +bf gap 43% → 50% (within 1σ seed variance), +ap gap
+54% → 46% (better, 1σ overlap). Baseline and +ls: gap 102 → 102 and 42 → 40
+(negligible).
+
+**Test:** `tests/test_cost_consistency.py` — 5 regression tests covering
+`compute_routes_cost` scalar validity, cached-vs-formula equality,
+time+energy reflection, and `evaluate_route` sum equivalence.
+
+### Defect 6: GA fitness omits c_distance / c_energy / c_time coefficients
+
+**What was wrong:** docs/04 §4.6 specifies `fitness = c^d * D + c^e * E +
+c^t * T + c^v * |K| + penalties`. The code uses raw distance (meters), raw
+energy (kWh), and raw time (seconds) with no weighting coefficients.
+`cost.distance`, `cost.energy`, `cost.time` from config are dead in the GA
+loop.
+
+**Why it matters:** Without `c_distance`, `c_energy`, `c_time`, the GA treats
+1 meter of distance, 1 kWh of energy, and 1 second of time as equally
+valuable, which is physically meaningless. A route 500m longer but 300s
+faster gets the same cost as a 300m shorter route — the optimiser has no
+preference.
+
+**Status:** Not fixed. This is a separate change from the cached-cost bug
+because it requires measuring the effect on results (re-runs of all ablation
+configs). Noted as outstanding.
+
+---
+
+## M6 Ablation Results — C101, 60s budget, 5 seeds
+**Superseded by table in `PROJECT_STATUS.md` (re-run with identical results).**
+
+| Config | vehicles | gap | evals/sec | ls_time_share | generations |
+|--------|----------|-----|-----------|---------------|-------------|
+| baseline | 13.8 ± 1.1 | 100.0 ± 45.1 | 811 | 0.00 | 1218 ± 29 |
+| +ls | 13.0 ± 0.7 | 39.9 ± 7.2 | 135 | 0.81 | 182 ± 4 |
+| +bf | 13.4 ± 0.9 | 49.8 ± 13.9 | 118 | 0.67 | 159 ± 3 |
+| +ap | 13.8 ± 1.3 | 47.4 ± 14.0 | 120 | 0.60 | 163 ± 11 |
+
+All configs: feasible_fraction_avg = 1.00 for baseline and +ls/+bf; 0.51 for
++ap (adaptive penalties maintain ~50/50 feasible/infeasible split).
+
+### Interpretation
+
+Local search halves the distance gap (100% → 40%) and halves its variance.
+Biased fitness and adaptive penalties show no effect distinguishable from seed
+noise at this budget on this instance. These mechanisms are deferred to the
+Schneider energy instances where TW and capacity constraints bind more tightly.
+
+---
+
+## What remains for M7+
+
+1. Station insertion (corridor table) for energy-constrained instances.
+2. LP charging solver integration (T1 tier).
+3. SOS2 MILP (T2 tier) for final solution evaluation.
+4. Dynamic layer (Poisson disruption, rolling-horizon repair).
+5. c_distance / c_energy / c_time coefficient integration.
+
+---
+
+## Files modified this session (M6 cached-cost fix)
+
+| File | Change |
+|------|--------|
+| `src/evrp/optimise/evaluator.py` | Added `compute_routes_cost()` — single authoritative cost function |
+| `src/evrp/ga/local_search.py` | `ls_cost` now calls `compute_routes_cost()` instead of `_route_distance + c_vehicle * n_routes` |
+| `src/evrp/ga/population.py` | `Individual` carries `instance`/`vehicle`/`energy_model`/`station_map` context fields |
+| `src/evrp/ga/engine.py` | All `Individual()` calls pass context; final cost uses `cached_routes_cost` or `compute_routes_cost()` |
+| `scripts/run_ablation.py` | Added generations column; dynamic seed count in header; fixed duplicate agg key |
+| `tests/test_cost_consistency.py` | 5 regression tests for cost formula consistency |

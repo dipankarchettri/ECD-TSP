@@ -7,6 +7,7 @@ wired in at Milestone 5.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import IntEnum
 from typing import Protocol
@@ -344,3 +345,38 @@ def _evaluate_no_energy(
         },
         charge_kwh=charge_kwh,
     )
+
+
+def compute_routes_cost(
+    routes: list[list[int]],
+    instance: Instance,
+    station_map: Mapping[int, Station],
+    energy_model: EnergyModel | None,
+    vehicle: Vehicle,
+    c_vehicle: float = 1000.0,
+    omega_cap: float = 0.0,
+    omega_tw: float = 0.0,
+    omega_soc: float = 0.0,
+) -> float:
+    """Compute the full GA cost for a set of decoded routes.
+
+    Formula: c_vehicle * n_routes + distance + energy + time
+             + omega_cap * penalty_capacity
+             + omega_tw * penalty_time_window
+             + omega_soc * penalty_soc
+
+    This is the single authoritative cost function. Both the GA engine
+    (_evaluate_chromosome) and local_search use it — one formula, two
+    paths.  Move-selection deltas inside local_search operators remain
+    distance-only approximations; this function is called once after
+    the routes are finalised.
+    """
+    total = c_vehicle * len(routes)
+    for route in routes:
+        result = evaluate_route(route, instance, energy_model, vehicle, station_map)
+        cb = result.cost
+        total += cb.distance + cb.energy + cb.time
+        total += omega_cap * result.violations["capacity"]
+        total += omega_tw * result.violations["time_window"]
+        total += omega_soc * result.violations["soc"]
+    return total
