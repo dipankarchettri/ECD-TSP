@@ -93,6 +93,15 @@ class GAConfig(BaseModel):
     omega_min: float = 1.0
     omega_max: float = 10000.0
     penalty_adapt_interval: int = 100
+    # Milestone 7: evaluation cascade
+    cascade_tier: str = "t0"        # "t0" | "t1" | "t2"
+    t2_interval: int = 10           # re-score elites at T2 every N gens
+    # Milestone 7: dual-guided station insertion, docs/04 sec 4.7. Repairs a
+    # route that is SoC-infeasible after the default min-detour insertion by
+    # using LP duals (lambda_soc) to find where a station helps most, instead
+    # of picking the nearest reachable one. Off by default: min-detour is
+    # cheaper and dual-guided repair needs a solved LP per attempt.
+    use_dual_guided_repair: bool = False
 
 
 class SimulatorConfig(BaseModel):

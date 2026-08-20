@@ -24,7 +24,18 @@ class ChargingCurve:
     tail_factor: float = 1.5
 
     def full_time(self, capacity_kwh: float, power_kw: float) -> float:
-        return 3600.0 * capacity_kwh / power_kw * self.tail_factor
+        # docs/03 sec 3.5: T_full = (Q / g_f) * tail_factor -- no unit
+        # conversion. power_kw (really "g", docs' inverse refuelling rate)
+        # is already expressed in the same time convention as arc_time/
+        # duration_s throughout this codebase (evaluate_route's
+        # `refuel_time = charge / sta.power_kw`, no factor either) -- for
+        # the Schneider benchmark that's dimensionless "distance units", not
+        # real hours. A stray 3600.0 here previously made the LP/MILP see
+        # charging as ~3600x slower than T0 does for the same station,
+        # so the LP avoided charging entirely and ate the (cheaper) SoC-
+        # shortfall penalty instead -- the root cause of the T0-vs-LP
+        # disagreement in m7.md's sixth finding.
+        return capacity_kwh / power_kw * self.tail_factor
 
     def pieces(
         self, capacity_kwh: float, full_time_s: float

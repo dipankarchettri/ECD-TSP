@@ -105,12 +105,18 @@ def solve_charging_lp(
         b_eq.append(-arc_energy[i])
 
     # ---------------- charging duration ----------------
-    # D[i] = z[i] / g[i]   for stations
+    # D[i] = z[i] / g[i]   for stations (docs/03 eq. 17 -- no unit
+    # conversion; nd.power_kw is already in the same time convention as
+    # arc_time, matching evaluate_route's `refuel_time = charge /
+    # sta.power_kw`. A stray 3600.0 here previously made the LP see
+    # charging as ~3600x slower than T0 does, so it avoided stations
+    # entirely and ate the SoC-shortfall penalty instead -- see m7.md's
+    # sixth finding.)
     for i, nd in enumerate(nodes):
         if nd.is_station and nd.power_kw > 0:
             row = np.zeros(nvar)
             row[D + i] = 1.0
-            row[Z + i] = -3600.0 / nd.power_kw  # kWh -> seconds
+            row[Z + i] = -1.0 / nd.power_kw
             A_eq.append(row)
             b_eq.append(0.0)
 

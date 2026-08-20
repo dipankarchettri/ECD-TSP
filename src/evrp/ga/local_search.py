@@ -38,41 +38,56 @@ def _route_distance(routes: list[list[int]], dist_m) -> float:
 
 
 def _route_feasible(r: list[int], instance, vehicle) -> bool:
-    """Check payload + time-window feasibility using verifier TW propagation.
-    Returns False on first violation — no CostBreakdown needed.
+    """Check payload + time-window feasibility using the earliest-feasible
+    schedule: wait at each node until its window opens if arriving early,
+    nothing more. Returns False on first violation — no CostBreakdown needed.
+
+    Matches evaluator.py's evaluate_route and split.py's prins_split, which
+    use the same fix for the same reason (see evaluator.py's comment): a
+    prior D/E/L forward-time-slack accumulator under-counted mandatory
+    waiting once an earlier node's window had already forced a wait.
+
+    Stations may appear in `r` now that prins_split's backtracking actually
+    returns the routes it costed (a separate, previously-hidden bug fixed
+    the same session -- see m7.md). This treats a station stop as a
+    zero-duration, zero-demand passthrough with its own time window: an
+    approximation for this *quick* move-feasibility gate, not the
+    authoritative cost -- local_search's final cost still goes through
+    compute_routes_cost -> evaluate_route, which correctly accounts for
+    real charging dwell time.
     """
     load = 0.0
-    D = instance.depot.tw_start_s
-    TW = 0.0
-    E = instance.depot.tw_start_s
-    L = instance.depot.tw_end_s
-    M = 1e6
+    depart = instance.depot.tw_start_s
     dur = instance.duration_s
     depot_end = instance.depot.tw_end_s
+    station_map = {s.id: s for s in instance.stations} if instance.stations else {}
 
     for pos in range(1, len(r)):
         curr = r[pos]
         prev = r[pos - 1]
         arc_dur = float(dur[prev, curr])
-        delta = D - TW + arc_dur
+        arrival = depart + arc_dur
 
         if curr == 0:
-            if delta > depot_end:
+            if arrival > depot_end:
                 return False
-            D = D + arc_dur
+            continue
+
+        if curr in station_map:
+            sta = station_map[curr]
+            tw_start = getattr(sta, "tw_start_s", 0.0)
+            tw_end = getattr(sta, "tw_end_s", float("inf"))
+            start = max(arrival, tw_start)
+            if start > tw_end:
+                return False
+            depart = start
             continue
 
         c = instance.customers_by_id(curr)
-        deltaWT = max(0.0, c.tw_start - delta - L)
-        deltaTW = max(0.0, E + delta - c.tw_end)
-
-        D = D + c.service_time_s + deltaWT + arc_dur
-        TW += deltaTW
-        E = max(c.tw_start - delta, E) - deltaWT
-        L = min(M, c.tw_end - delta, L) + deltaTW
-
-        if TW > 0:
+        start = max(arrival, c.tw_start)
+        if start > c.tw_end:
             return False
+        depart = start + c.service_time_s
 
         load += c.demand_kg
         if load > vehicle.payload_max_kg:
@@ -327,6 +342,9 @@ def local_search(
     nn_lists,
     c_vehicle: float = 1000.0,
     max_evals: int = 200,
+    omega_cap: float = 0.0,
+    omega_tw: float = 0.0,
+    omega_soc: float = 0.0,
 ):
     """First-improvement LS on already-decoded routes.
 
@@ -365,6 +383,9 @@ def local_search(
         energy_model,
         vehicle,
         c_vehicle=c_vehicle,
+        omega_cap=omega_cap,
+        omega_tw=omega_tw,
+        omega_soc=omega_soc,
     )
     return routes, ls_cost, ls_time
 

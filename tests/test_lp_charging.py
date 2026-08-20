@@ -167,6 +167,36 @@ def test_deterministic_lp():
 
 
 # ---------------------------------------------------------------------------
+# 5b. Charging duration matches T0's convention: D = z / power_kw, no unit
+#     conversion. Regression test for the bug in m7.md's sixth finding: a
+#     stray 3600.0 previously made the LP see charging as ~3600x slower
+#     than evaluate_route (T0) does for the same station, so the LP always
+#     preferred eating the SoC-shortfall penalty over ever buying energy.
+# ---------------------------------------------------------------------------
+
+
+def test_charge_duration_matches_t0_convention():
+    nodes = [
+        Node("depot", service_time=0, tw_start=0, tw_end=1e6),
+        Node("stn", is_station=True, power_kw=0.5, price=1.0),
+        Node("cust_A", service_time=0, tw_start=0, tw_end=1e6),
+        Node("depot_in", service_time=0, tw_start=0, tw_end=1e6),
+    ]
+    arc_energy = np.array([5.0, 5.0, 0.0])
+    arc_time = np.array([10.0, 10.0, 0.0])
+    vehicle = _make_vehicle(capacity_kwh=25.0, soc_init_frac=0.30)
+
+    result = solve_charging_lp(nodes, arc_energy, arc_time, vehicle)
+
+    assert result.status == "optimal"
+    bought = result.energy_purchased[1]
+    assert bought > 1e-9, "expected the LP to actually buy energy at the station"
+    # T0 convention (evaluator.py): refuel_time = charge / power_kw, no *3600.
+    expected_duration = bought / nodes[1].power_kw
+    assert abs(result.charge_duration[1] - expected_duration) < 1e-6
+
+
+# ---------------------------------------------------------------------------
 # 6. Route.charge_kwh keyed by position, not node ID — revisit test
 # ---------------------------------------------------------------------------
 

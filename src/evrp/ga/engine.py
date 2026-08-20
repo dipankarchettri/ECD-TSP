@@ -28,9 +28,11 @@ from evrp.ga.population import (
 )
 from evrp.model.energy import EnergyModel
 from evrp.optimise.evaluator import (
+    EvaluationCache,
     EvaluationResult,
+    Tier,
+    _evaluate_route_tier,
     compute_routes_cost,
-    evaluate_route,
 )
 from evrp.optimise.split import prins_split
 
@@ -51,17 +53,29 @@ def _evaluate_chromosome(
     omega_tw: float = 1.0,
     omega_soc: float = 1.0,
     relaxed: bool = False,
+    tier: Tier = Tier.T0_GREEDY,
+    cache: EvaluationCache | None = None,
+    use_dual_guided_repair: bool = False,
+    c_vehicle: float = 1000.0,
 ) -> tuple[EvaluationResult, int]:
-    """Split + T0 evaluate a chromosome.
+    """Split + evaluate a chromosome at the given cascade tier (T0 by default).
 
     When relaxed=True, time-window violations are admitted at omega_tw penalty
     instead of rejecting the arc. Capacity and SoC hard-floors remain strict.
+
+    Split (routing) always uses the cheap T0 incremental check regardless of
+    `tier` -- only the per-route cost evaluation of the resulting routes is
+    tier-dispatched. This matches the cascade design (.claude/rules/
+    optimiser.md): routing decisions stay on the fast path; T1/T2 refine the
+    *cost* of routes whose structure T0 already chose.
     """
     relaxed_flag = relaxed and (omega_tw > 0.0)
     try:
         routes, split_cost = prins_split(
             chrom.genes, instance, energy_model, vehicle, stations,
             relaxed=relaxed_flag, omega_tw=omega_tw,
+            use_dual_guided_repair=use_dual_guided_repair,
+            c_vehicle=c_vehicle,
         )
     except ValueError:
         routes = []
@@ -97,8 +111,9 @@ def _evaluate_chromosome(
     total_penalty_soc = 0.0
     feasible = True
     for route in routes:
-        result = evaluate_route(
-            route, instance, energy_model, vehicle, station_map
+        result = _evaluate_route_tier(
+            route, instance, vehicle, energy_model, station_map,
+            tier, cache, omega_cap, omega_tw, omega_soc,
         )
         total_distance += result.cost.distance
         total_time += result.cost.time
@@ -106,7 +121,16 @@ def _evaluate_chromosome(
         total_penalty_tw += omega_tw * result.violations["time_window"]
         total_penalty_capacity += omega_cap * result.violations["capacity"]
         total_penalty_soc += omega_soc * result.violations["soc"]
-        if not result.feasible:
+        # Tier-agnostic feasibility: T1/T2's `result.feasible` means "the LP
+        # solved" (via elastic slacks it always does), not "zero violations"
+        # -- unlike T0's, where feasible already means exactly that. Judge
+        # feasibility uniformly from the raw violations instead, so cascade
+        # tier never changes what counts as feasible.
+        if (
+            result.violations["time_window"] > 0.0
+            or result.violations["capacity"] > 0.0
+            or result.violations["soc"] > 0.0
+        ):
             feasible = False
     cost = CostBreakdown(
         distance=total_distance,
@@ -164,6 +188,7 @@ def run_ga(
     use_subpops = config.use_subpops_and_adaptive
     target_ff = config.target_feasible_frac
     adapt_interval = config.penalty_adapt_interval
+    use_dgr = config.use_dual_guided_repair
     omega_min = config.omega_min
     omega_max = config.omega_max
 
@@ -172,6 +197,19 @@ def run_ga(
     omega_tw = config.omega_tw
     omega_soc = config.omega_soc
     relaxed = use_subpops
+
+    # Evaluation cascade (.claude/rules/optimiser.md, docs/02 sec 2.4): T0
+    # for every individual every generation (always, via _evaluate_chromosome
+    # above); T1 refines the top 20% of each generation's offspring; T2
+    # refines the population's elites every t2_interval generations, and the
+    # final reported solution. Memoised on route tuple via EvaluationCache.
+    cascade_tier_name = config.cascade_tier
+    if cascade_tier_name not in ("t0", "t1", "t2"):
+        raise ValueError(f"unknown cascade_tier: {cascade_tier_name!r}")
+    t2_interval = config.t2_interval
+    cascade_cache = (
+        EvaluationCache() if cascade_tier_name in ("t1", "t2") else None
+    )
 
     pop = BiasedFitnessPopulation(max_size=mu + lam)
 
@@ -208,7 +246,8 @@ def run_ga(
         eval_result, n_vehicles = _evaluate_chromosome(
             chrom, instance, vehicle, energy_model, stations,
             omega_cap=omega_cap, omega_tw=omega_tw, omega_soc=omega_soc,
-            relaxed=relaxed,
+            relaxed=relaxed, use_dual_guided_repair=use_dgr,
+            c_vehicle=config.c_vehicle,
         )
         pop.insert(Individual(chrom, eval_result, n_vehicles, config,
                               instance=instance, vehicle=vehicle,
@@ -231,6 +270,7 @@ def run_ga(
     offspring_idx = 0
 
     while generation < max_gens and (time.perf_counter() - t_ga_start) < budget:
+        gen_batch: list[Individual] = []
         for _ in range(lam):
             if (time.perf_counter() - t_ga_start) >= budget:
                 break
@@ -261,7 +301,8 @@ def run_ga(
             eval_result, n_vehicles = _evaluate_chromosome(
                 child, instance, vehicle, energy_model, stations,
                 omega_cap=omega_cap, omega_tw=omega_tw, omega_soc=omega_soc,
-                relaxed=relaxed,
+                relaxed=relaxed, use_dual_guided_repair=use_dgr,
+                c_vehicle=config.c_vehicle,
             )
             n_evaluations += 1
             ind = Individual(child, eval_result, n_vehicles, config,
@@ -274,6 +315,7 @@ def run_ga(
                 existing_routes = prins_split(
                     child.genes, instance, energy_model, vehicle, stations,
                     relaxed=relaxed, omega_tw=omega_tw,
+                    use_dual_guided_repair=use_dgr, c_vehicle=config.c_vehicle,
                 )[0]
                 if existing_routes:
                     improved_routes, ls_cost, ls_time = local_search(
@@ -281,16 +323,18 @@ def run_ga(
                         instance, vehicle, energy_model, stations,
                         nn_lists, c_vehicle=config.c_vehicle,
                         max_evals=ls_max_evals,
+                        omega_cap=omega_cap, omega_tw=omega_tw, omega_soc=omega_soc,
                     )
                     t_ls_total += ls_time
                     if ls_cost < ind.cost:
                         # Build a chromosome from improved routes before evaluating
-                        ls_genes = _routes_to_chromosome(improved_routes)
+                        ls_genes = _routes_to_chromosome(improved_routes, set(stations))
                         ls_chrom = Chromosome(ls_genes)
                         ls_eval, ls_nv = _evaluate_chromosome(
                             ls_chrom, instance, vehicle, energy_model, stations,
                             omega_cap=omega_cap, omega_tw=omega_tw, omega_soc=omega_soc,
-                            relaxed=relaxed,
+                            relaxed=relaxed, use_dual_guided_repair=use_dgr,
+                            c_vehicle=config.c_vehicle,
                         )
                         ind = Individual(
                             ls_chrom, ls_eval, ls_nv, config,
@@ -302,8 +346,60 @@ def run_ga(
                         )
                         n_evaluations += 1
 
-            pop.insert(ind)
+            # cascade_tier "t0" (the default) inserts immediately, exactly as
+            # before the cascade was added -- later offspring in the same
+            # generation can select against earlier ones, an overlapping-
+            # generation dynamic that batching would silently remove. T1/T2
+            # batch instead, because the refinement below needs the whole
+            # generation's costs to rank the top 20%.
+            if cascade_tier_name == "t0":
+                pop.insert(ind)
+            else:
+                gen_batch.append(ind)
             offspring_idx += 1
+
+        # T1: refine the top 20% of this generation's offspring with the LP.
+        # T0 already chose their routing; this only sharpens the cost of
+        # routes that are already promising, so cheap T0 error doesn't bias
+        # selection among the individuals actually competitive for survival.
+        if cascade_tier_name in ("t1", "t2") and gen_batch:
+            gen_batch.sort(key=lambda i: i.cost)
+            n_refine = max(1, -(-len(gen_batch) * 20 // 100))  # ceil(20%)
+            for ind in gen_batch[:n_refine]:
+                eval_result, n_vehicles = _evaluate_chromosome(
+                    ind.chromosome, instance, vehicle, energy_model, stations,
+                    omega_cap=omega_cap, omega_tw=omega_tw, omega_soc=omega_soc,
+                    relaxed=relaxed, tier=Tier.T1_LINEAR_LP, cache=cascade_cache,
+                    use_dual_guided_repair=use_dgr, c_vehicle=config.c_vehicle,
+                )
+                n_evaluations += 1
+                ind.evaluation = eval_result
+                ind.n_vehicles = n_vehicles
+                ind.cached_routes = None
+                ind.cached_routes_cost = None
+            for ind in gen_batch:
+                pop.insert(ind)
+
+        # T2: refine the population's current elites every t2_interval
+        # generations. Elites are the best few feasible individuals -- the
+        # ones a proven-optimal charging schedule actually matters for.
+        if (
+            cascade_tier_name == "t2"
+            and generation % t2_interval == 0
+            and pop.feasible
+        ):
+            for ind in sorted(pop.feasible, key=lambda i: i.cost)[:n_elite]:
+                eval_result, n_vehicles = _evaluate_chromosome(
+                    ind.chromosome, instance, vehicle, energy_model, stations,
+                    omega_cap=omega_cap, omega_tw=omega_tw, omega_soc=omega_soc,
+                    relaxed=relaxed, tier=Tier.T2_SOS2_MILP, cache=cascade_cache,
+                    use_dual_guided_repair=use_dgr, c_vehicle=config.c_vehicle,
+                )
+                n_evaluations += 1
+                ind.evaluation = eval_result
+                ind.n_vehicles = n_vehicles
+                ind.cached_routes = None
+                ind.cached_routes_cost = None
 
         offspring_idx = 0
         generation += 1
@@ -385,12 +481,48 @@ def run_ga(
     else:
         best_routes, _ = prins_split(
             best_individual.chromosome.genes, instance, energy_model, vehicle, stations,
-            relaxed=relaxed, omega_tw=omega_tw,
+            relaxed=relaxed, omega_tw=omega_tw, use_dual_guided_repair=use_dgr,
+            c_vehicle=config.c_vehicle,
         )
 
     # Use cached cost if LS ran (already includes full formula);
     # otherwise recompute from the best individual's routes.
-    if best_individual.cached_routes_cost is not None:
+    if not best_routes:
+        # The entire run never produced a single decodable chromosome
+        # (prins_split fails on every genome tried, e.g. an instance with
+        # a structurally-unfixable energy-hungry customer -- see m7.md's
+        # nineteenth finding). Every branch below computes total_cost by
+        # summing over `best_routes`; an empty list makes that sum
+        # silently 0.0 -- a real VRP solution can never cost 0 (c_vehicle
+        # alone guarantees >= 1000 for any nonempty route set), so this
+        # was reporting the single worst possible outcome as the
+        # cheapest. `best_individual.cost` already holds the correct
+        # sentinel penalty from `_evaluate_chromosome`'s `routes=[]`
+        # branch (the same 3e9-ish value logged as `best=...` throughout
+        # the run) -- reuse it instead of re-deriving from empty routes.
+        total_cost = best_individual.cost
+    elif cascade_tier_name in ("t1", "t2"):
+        # Final reported solution gets the deepest enabled tier's cost, per
+        # the cascade design (.claude/rules/optimiser.md): whatever ran
+        # per-generation traded accuracy for speed; the number actually
+        # reported should be as accurate as the enabled tier allows.
+        final_tier = (
+            Tier.T2_SOS2_MILP if cascade_tier_name == "t2" else Tier.T1_LINEAR_LP
+        )
+        station_map = {s.id: s for s in instance.stations}
+        total_cost = config.c_vehicle * len(best_routes)
+        for route in best_routes:
+            result = _evaluate_route_tier(
+                route, instance, vehicle, energy_model, station_map,
+                final_tier, cascade_cache, omega_cap, omega_tw, omega_soc,
+            )
+            total_cost += (
+                result.cost.distance + result.cost.energy + result.cost.time
+            )
+            total_cost += omega_tw * result.violations["time_window"]
+            total_cost += omega_cap * result.violations["capacity"]
+            total_cost += omega_soc * result.violations["soc"]
+    elif best_individual.cached_routes_cost is not None:
         total_cost = best_individual.cached_routes_cost
     else:
         station_map = {s.id: s for s in instance.stations}
@@ -430,12 +562,22 @@ def run_ga(
     return best_routes, total_cost, generation, n_evaluations, diagnostics
 
 
-def _routes_to_chromosome(routes: list[list[int]]) -> list[int]:
-    """Encode routes back into a giant tour (strip depots, concatenate)."""
+def _routes_to_chromosome(
+    routes: list[list[int]], station_ids: set[int] = frozenset(),
+) -> list[int]:
+    """Encode routes back into a giant tour (strip depots and stations,
+    concatenate). A chromosome is a permutation of customer IDs only
+    (.claude/rules/optimiser.md) -- stations are inserted by the repair
+    operator, never encoded as genes. Local search now legitimately leaves
+    stations in `routes` (a separate bug, fixed the same session, used to
+    silently drop them via prins_split's backtracking), so re-encoding an
+    LS-improved route set back into a chromosome must filter them out too,
+    not just the depot.
+    """
     genes: list[int] = []
     for route in routes:
         for node in route:
-            if node != 0:
+            if node != 0 and node not in station_ids:
                 genes.append(node)
     return genes
 
@@ -475,6 +617,8 @@ def _diversify(
             child, instance, vehicle, energy_model, stations,
             omega_cap=omega_cap, omega_tw=omega_tw, omega_soc=omega_soc,
             relaxed=relaxed,
+            c_vehicle=config.c_vehicle if config else 1000.0,
+            use_dual_guided_repair=config.use_dual_guided_repair if config else False,
         )
         new_pop.insert(Individual(child, eval_result, n_vehicles, config,
                                   instance=instance, vehicle=vehicle,

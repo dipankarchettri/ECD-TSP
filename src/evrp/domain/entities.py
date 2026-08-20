@@ -38,6 +38,7 @@ class Station:
     power_kw: float
     tw_start_s: float = 0.0
     tw_end_s: float = 1_000_000.0
+    price: float = 0.0              # currency / kWh (0 for benchmark instances)
 
 
 @dataclass(frozen=True)
@@ -303,12 +304,16 @@ def _customer_from_dict(d: dict) -> Customer:
 
 
 def _station_to_dict(s: Station) -> dict:
-    return {"id": s.id, "coords": _latlon_to_dict(s.coords), "power_kw": s.power_kw}
+    return {
+        "id": s.id, "coords": _latlon_to_dict(s.coords),
+        "power_kw": s.power_kw, "price": s.price,
+    }
 
 
 def _station_from_dict(d: dict) -> Station:
     return Station(
-        id=d["id"], coords=_latlon_from_dict(d["coords"]), power_kw=d["power_kw"]
+        id=d["id"], coords=_latlon_from_dict(d["coords"]),
+        power_kw=d["power_kw"], price=d.get("price", 0.0),
     )
 
 
