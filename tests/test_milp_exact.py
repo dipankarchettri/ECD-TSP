@@ -280,3 +280,72 @@ class TestGaMatchesProvenOptimum:
             "heuristic beat the proven optimum -- impossible"
         )
         assert ga_cost == pytest.approx(milp_cost, rel=1e-3)
+
+
+class TestStationDuplication:
+    """docs/01 sec 1.4: standard node-based MILP formulations forbid
+    visiting the same node twice, but a route can legitimately need to
+    revisit the same physical charging station. Regression for the
+    twenty-first/station-duplication finding (m7.md): without
+    `station_duplication_beta`, the un-duplicated MILP baseline reported
+    an "optimum" for `c103C5` that the GA legitimately beat (2540.245 <
+    3628.553) by revisiting station 6 -- a move the un-duplicated
+    formulation cannot represent at all, not a GA quality advantage.
+    """
+
+    def test_beta_1_is_the_original_undplicated_behaviour(self):
+        """beta=1 (the default) must reproduce the exact pre-duplication
+        formulation -- one node per physical station, no extra copies.
+        Regression for a bug caught while implementing this: an earlier
+        version of the duplication code created brand-new node indices
+        for EVERY copy (including the first), orphaning the original
+        per-station indices as unconstrained free nodes -- the same class
+        of bug as the earlier-fixed Defect 4 (station flow conservation).
+        That made even beta=1 diverge from the original behaviour and
+        raised `_decode_routes`' "customers unreachable" error on every
+        C5-scale instance.
+        """
+        inst, energy_model, vehicle = _c5_instance()
+        routes, cost, diag = solve_milp_exact(
+            inst, energy_model, vehicle, time_limit_s=60,
+            station_duplication_beta=1,
+        )
+        assert diag.solver_status == "optimal"
+        assert diag.feasible
+        assert cost == pytest.approx(4295.429632684456, rel=1e-4)
+
+    def test_beta_2_lets_the_milp_find_the_ga_solution_on_c103C5(self):
+        """With station_duplication_beta=2, the MILP must find a route at
+        least as good as the GA's independently-found 2540.245 (which
+        revisits station 6) -- confirming duplication actually unlocks
+        this class of solution rather than just adding unused slack.
+        """
+        inst = parse_schneider(
+            project_root() / "data/instances/benchmark/schneider/c103C5.txt"
+        )
+        energy_model = AbstractUnitRateModel(rate=inst.metadata["energy_rate"])
+        raw_vehicle = inst.vehicles[0]
+        vehicle = Vehicle(
+            id=raw_vehicle.id,
+            capacity_kwh=raw_vehicle.capacity_kwh,
+            payload_max_kg=raw_vehicle.payload_max_kg,
+            soc_min_frac=0.0, soc_max_frac=1.0,
+            soc_init_frac=1.0, soc_end_frac=0.0,
+        )
+        stations = {s.id: s for s in inst.stations}
+
+        routes, cost, diag = solve_milp_exact(
+            inst, energy_model, vehicle, time_limit_s=120,
+            station_duplication_beta=2,
+        )
+        assert diag.feasible
+        assert cost <= 2540.245 + 1e-3
+
+        # Independent cross-check against T0 -- not just trusting the
+        # MILP's own internal accounting.
+        for route in routes:
+            result = evaluate_route(
+                route, inst, energy_model, vehicle, stations,
+                charge_policy="full",
+            )
+            assert result.feasible, f"MILP route {route} is not T0-feasible"

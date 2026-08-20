@@ -127,23 +127,88 @@ def solve_milp_exact(
     omega_soc: float = _DEFAULT_OMEGA_SOC,
     time_limit_s: float = _DEFAULT_TIME_LIMIT_S,
     weights: CostWeights | None = None,
+    station_duplication_beta: int = 1,
 ) -> tuple[list[list[int]], float, MILPDiagnostics]:
     """Solve the EVRPTW-PC (routing + partial charging) as a MILP.
 
     Returns (routes, cost, diagnostics).
-    Routes are lists [depot, customer_ids..., station_ids..., depot].
+    Routes are lists [depot, customer_ids..., station_ids..., depot], with
+    station IDs remapped back to the real physical station (see
+    station_duplication_beta below).
+
+    station_duplication_beta: standard node-based MILP formulations forbid
+    visiting the same node twice, but a vehicle can plausibly need to visit
+    the same physical charging station twice on one route (docs/01 sec
+    1.4). The fix used in the literature: replicate each physical station
+    into `beta` dummy nodes, identical in every attribute (coordinates,
+    price, power, time window), each still visitable at most once -- so
+    the *station*, not the *node*, can effectively be visited up to `beta`
+    times. Default 1 = disabled (original, single-node-per-station
+    behaviour, fast) -- this is what every existing test and the M7 gate
+    script use, and it is WRONG whenever the true optimum needs a station
+    revisit (confirmed on `c103C5`: the GA legitimately beat this MILP's
+    "optimum" by revisiting a station the un-duplicated formulation
+    cannot represent at all -- m7.md's twenty-first finding). Docs/01
+    suggests `beta ~= ceil(|K| * 1.5)` (K = fleet-size bound) for a
+    solver that can handle it; at C5 scale that's beta=8, which timed out
+    every test in this file even at 300s. Pass `station_duplication_beta=2`
+    explicitly (enough for one revisit) when specifically investigating a
+    station-revisit question on a small instance -- expect it to take
+    substantially longer (minutes, not seconds) even at C5 scale, and
+    treat "still doesn't solve" as a real, separate tractability wall
+    (same family as the documented C10 wall), not a bug.
     """
     weights = weights or CostWeights()
     vspec = VehicleSpec.from_vehicle(vehicle)
-    dist_m = instance.distance_m
-    dur_s = instance.duration_s
-    n = dist_m.shape[0]
+    dist_m_raw = instance.distance_m
+    dur_s_raw = instance.duration_s
+    n_raw = dist_m_raw.shape[0]
 
     n_cust = len(instance.customers)
-    n_stn = len(instance.stations)
     customers = list(range(1, n_cust + 1))
-    stations = list(range(n_cust + 1, n_cust + 1 + n_stn))
+
+    beta = max(1, station_duplication_beta)
+    # Map each physical station (by its original node index, s.id, in
+    # 0..n_raw-1) to `beta` node indices representing it: the FIRST copy
+    # IS the physical station's own original index (so beta=1 reproduces
+    # the original, single-node-per-station formulation exactly); any
+    # additional copies (beta>1) are new indices appended after the real
+    # nodes. station_copy_of[node_id] = physical_station_id -- used to
+    # remap routes back to real station IDs after decoding, and to look
+    # up each copy's distances/attributes from the physical node.
+    physical_station_ids = [s.id for s in instance.stations]
+    dummy_of: dict[int, list[int]] = {}
+    station_copy_of: dict[int, int] = {}
+    next_id = n_raw
+    for phys_id in physical_station_ids:
+        copies = [phys_id]
+        station_copy_of[phys_id] = phys_id
+        for _ in range(beta - 1):
+            copies.append(next_id)
+            station_copy_of[next_id] = phys_id
+            next_id += 1
+        dummy_of[phys_id] = copies
+    n = next_id  # depot + customers + physical stations + extra dummy copies
+    stations = [node for copies in dummy_of.values() for node in copies]
     all_nodes = list(range(n))
+
+    # Expand distance/duration to cover dummy nodes: a dummy copy sits at
+    # the exact same coordinates as its physical station, so its distance
+    # to/from any other node (real or dummy) equals the distance between
+    # the underlying physical nodes.
+    def _physical(node_id: int) -> int:
+        return station_copy_of.get(node_id, node_id)
+
+    dist_m = np.zeros((n, n))
+    dur_s = np.zeros((n, n))
+    for i in all_nodes:
+        pi = _physical(i)
+        for j in all_nodes:
+            if i == j:
+                continue
+            pj = _physical(j)
+            dist_m[i, j] = dist_m_raw[pi, pj]
+            dur_s[i, j] = dur_s_raw[pi, pj]
 
     # Precompute per-node metadata
     service_time = np.zeros(n)
@@ -162,11 +227,12 @@ def solve_milp_exact(
         tw_end[c.id] = c.tw_end
 
     for s in instance.stations:
-        tw_start[s.id] = s.tw_start_s
-        tw_end[s.id] = s.tw_end_s
-        is_station[s.id] = True
-        station_price[s.id] = s.price
-        station_power[s.id] = s.power_kw
+        for dummy_id in dummy_of[s.id]:
+            tw_start[dummy_id] = s.tw_start_s
+            tw_end[dummy_id] = s.tw_end_s
+            is_station[dummy_id] = True
+            station_price[dummy_id] = s.price
+            station_power[dummy_id] = s.power_kw
 
     # Arc energy
     arc_energy = np.zeros((n, n))
@@ -629,7 +695,15 @@ def solve_milp_exact(
         )
         gap = float(res.mip_gap) if res.mip_gap is not None else 0.0
         x_vals = res.x[:n_arcs]
-        routes = _decode_routes(x_vals, n, n_cust)
+        raw_routes = _decode_routes(x_vals, n, n_cust)
+        # Remap dummy station-copy IDs back to their physical station --
+        # callers (evaluate_route, compute_routes_cost) look stations up
+        # by the real Instance's station IDs, which know nothing about
+        # this MILP's internal duplication bookkeeping.
+        routes = [
+            [station_copy_of.get(node, node) for node in route]
+            for route in raw_routes
+        ]
         lateness_total = float(res.x[lat_off:lat_off + n].sum())
         soc_shortfall_total = float(res.x[zet_off:zet_off + n].sum())
     else:
