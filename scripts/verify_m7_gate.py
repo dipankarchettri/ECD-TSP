@@ -33,6 +33,24 @@ INSTANCES = [
 SEEDS = [1, 42]
 MILP_TIME_LIMIT_S = 60.0
 GA_BUDGET_S = 10.0
+# Default omega_tw=1.0 makes lateness cheap enough that the MILP will
+# happily accept e.g. 58s of lateness on one customer rather than dispatch
+# an extra vehicle (extra vehicle costs c_vehicle=1000, way more than a
+# few tens of currency units of lateness) -- a perfectly rational choice
+# under the elastic-slack objective, but it answers a *different*
+# question than what the GA is solving (the GA enforces hard TW
+# feasibility; "feasible" never means "a little late"). Confirmed on
+# r104C5: raising omega_tw to 100 already flips the MILP to a genuinely
+# feasible 2-vehicle solution (m7.md's twenty-seventh finding) -- 2000
+# here for headroom on other instances too, verified not to change any
+# already-feasible instance's cost (their lateness was already 0).
+MILP_OMEGA_TW = 2000.0
+# c103C5's true optimum needs to revisit one physical station -- the
+# un-duplicated MILP baseline cannot represent that at all (m7.md's
+# twenty-first/twenty-sixth findings). beta=2 only for this one instance
+# (known to need it, ~14s to solve); applying it to every instance would
+# needlessly slow down the ones that don't need it.
+STATION_DUPLICATION = {"c103C5": 2}
 
 
 def _instance(name: str):
@@ -57,7 +75,9 @@ def main():
         inst, energy_model, vehicle = _instance(name)
         t0 = time.perf_counter()
         routes, cost, diag = solve_milp_exact(
-            inst, energy_model, vehicle, time_limit_s=MILP_TIME_LIMIT_S
+            inst, energy_model, vehicle, time_limit_s=MILP_TIME_LIMIT_S,
+            omega_tw=MILP_OMEGA_TW,
+            station_duplication_beta=STATION_DUPLICATION.get(name, 1),
         )
         elapsed = time.perf_counter() - t0
         milp_rows.append((name, diag.solver_status, diag.gap, cost, routes, diag.feasible))
