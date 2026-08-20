@@ -35,6 +35,7 @@ from evrp.optimise.evaluator import (
     compute_routes_cost,
 )
 from evrp.optimise.split import prins_split
+from evrp.optimise.station_insertion import build_corridor_table
 
 
 def _rng(seed: int, stream: str, index: int = 0) -> np.random.Generator:
@@ -57,6 +58,7 @@ def _evaluate_chromosome(
     cache: EvaluationCache | None = None,
     use_dual_guided_repair: bool = False,
     c_vehicle: float = 1000.0,
+    corridor: list[list[list[int]]] | None = None,
 ) -> tuple[EvaluationResult, int]:
     """Split + evaluate a chromosome at the given cascade tier (T0 by default).
 
@@ -68,6 +70,11 @@ def _evaluate_chromosome(
     tier-dispatched. This matches the cascade design (.claude/rules/
     optimiser.md): routing decisions stay on the fast path; T1/T2 refine the
     *cost* of routes whose structure T0 already chose.
+
+    corridor: precomputed once in run_ga's setup and threaded through here,
+    not rebuilt per chromosome -- see prins_split's own docstring
+    (m7.md's twenty-eighth finding: rebuilding it per call was profiled at
+    85% of total run_ga time on a 100-customer/21-station instance).
     """
     relaxed_flag = relaxed and (omega_tw > 0.0)
     try:
@@ -75,6 +82,7 @@ def _evaluate_chromosome(
             chrom.genes, instance, energy_model, vehicle, stations,
             relaxed=relaxed_flag, omega_tw=omega_tw,
             use_dual_guided_repair=use_dual_guided_repair,
+            corridor=corridor,
             c_vehicle=c_vehicle,
         )
     except ValueError:
@@ -217,6 +225,17 @@ def run_ga(
     customer_ids = list(range(1, n_customers + 1))
     nn_lists = build_nn_lists(instance.distance_m, customer_ids, gamma=20)
 
+    # Precompute the station corridor table ONCE, like nn_lists above --
+    # it only depends on static instance geometry, never on the giant tour
+    # or generation. prins_split used to rebuild it internally on every
+    # single call (once per chromosome evaluation); profiled at 85% of
+    # total run_ga time on a 100-customer/21-station instance -- the
+    # actual cause of an "M8 pilot is impossibly slow" investigation
+    # turning out to be a performance bug, not a GA quality one (every
+    # C5-scale investigation this session was too small to ever notice
+    # it). See m7.md's twenty-eighth finding.
+    corridor = build_corridor_table(instance) if instance.stations else None
+
     # Diagnostics
     t_ls_total = 0.0
     t_ga_start = time.perf_counter()
@@ -247,7 +266,7 @@ def run_ga(
             chrom, instance, vehicle, energy_model, stations,
             omega_cap=omega_cap, omega_tw=omega_tw, omega_soc=omega_soc,
             relaxed=relaxed, use_dual_guided_repair=use_dgr,
-            c_vehicle=config.c_vehicle,
+            c_vehicle=config.c_vehicle, corridor=corridor,
         )
         pop.insert(Individual(chrom, eval_result, n_vehicles, config,
                               instance=instance, vehicle=vehicle,
@@ -302,7 +321,7 @@ def run_ga(
                 child, instance, vehicle, energy_model, stations,
                 omega_cap=omega_cap, omega_tw=omega_tw, omega_soc=omega_soc,
                 relaxed=relaxed, use_dual_guided_repair=use_dgr,
-                c_vehicle=config.c_vehicle,
+                c_vehicle=config.c_vehicle, corridor=corridor,
             )
             n_evaluations += 1
             ind = Individual(child, eval_result, n_vehicles, config,
@@ -316,6 +335,7 @@ def run_ga(
                     child.genes, instance, energy_model, vehicle, stations,
                     relaxed=relaxed, omega_tw=omega_tw,
                     use_dual_guided_repair=use_dgr, c_vehicle=config.c_vehicle,
+                    corridor=corridor,
                 )[0]
                 if existing_routes:
                     improved_routes, ls_cost, ls_time = local_search(
@@ -334,7 +354,7 @@ def run_ga(
                             ls_chrom, instance, vehicle, energy_model, stations,
                             omega_cap=omega_cap, omega_tw=omega_tw, omega_soc=omega_soc,
                             relaxed=relaxed, use_dual_guided_repair=use_dgr,
-                            c_vehicle=config.c_vehicle,
+                            c_vehicle=config.c_vehicle, corridor=corridor,
                         )
                         ind = Individual(
                             ls_chrom, ls_eval, ls_nv, config,
@@ -371,6 +391,7 @@ def run_ga(
                     omega_cap=omega_cap, omega_tw=omega_tw, omega_soc=omega_soc,
                     relaxed=relaxed, tier=Tier.T1_LINEAR_LP, cache=cascade_cache,
                     use_dual_guided_repair=use_dgr, c_vehicle=config.c_vehicle,
+                    corridor=corridor,
                 )
                 n_evaluations += 1
                 ind.evaluation = eval_result
@@ -394,6 +415,7 @@ def run_ga(
                     omega_cap=omega_cap, omega_tw=omega_tw, omega_soc=omega_soc,
                     relaxed=relaxed, tier=Tier.T2_SOS2_MILP, cache=cascade_cache,
                     use_dual_guided_repair=use_dgr, c_vehicle=config.c_vehicle,
+                    corridor=corridor,
                 )
                 n_evaluations += 1
                 ind.evaluation = eval_result
@@ -468,7 +490,7 @@ def run_ga(
                 pop, instance, vehicle, energy_model, stations,
                 mu, elite_n, seed, generation,
                 relaxed=relaxed, omega_cap=omega_cap, omega_tw=omega_tw,
-                omega_soc=omega_soc, config=config,
+                omega_soc=omega_soc, config=config, corridor=corridor,
             )
             if use_bf:
                 pop.recompute_biased_fitness(n_elite, n_close)
@@ -482,7 +504,7 @@ def run_ga(
         best_routes, _ = prins_split(
             best_individual.chromosome.genes, instance, energy_model, vehicle, stations,
             relaxed=relaxed, omega_tw=omega_tw, use_dual_guided_repair=use_dgr,
-            c_vehicle=config.c_vehicle,
+            c_vehicle=config.c_vehicle, corridor=corridor,
         )
 
     # Use cached cost if LS ran (already includes full formula);
@@ -597,6 +619,7 @@ def _diversify(
     omega_tw: float = 1.0,
     omega_soc: float = 1.0,
     config: GAConfig | None = None,
+    corridor: list[list[list[int]]] | None = None,
 ) -> BiasedFitnessPopulation:
     """Restart: keep elites, replace rest with perturbed copies."""
     new_pop = BiasedFitnessPopulation(max_size=mu)
@@ -619,6 +642,7 @@ def _diversify(
             relaxed=relaxed,
             c_vehicle=config.c_vehicle if config else 1000.0,
             use_dual_guided_repair=config.use_dual_guided_repair if config else False,
+            corridor=corridor,
         )
         new_pop.insert(Individual(child, eval_result, n_vehicles, config,
                                   instance=instance, vehicle=vehicle,

@@ -31,6 +31,7 @@ def prins_split(
     use_dual_guided_repair: bool = False,
     station_scorer: str = "min_detour",
     c_vehicle: float = 1000.0,
+    corridor: list[list[list[int]]] | None = None,
 ) -> tuple[list[list[int]], float]:
     """Split a giant tour into optimal routes.
 
@@ -64,6 +65,19 @@ def prins_split(
         partition, not per-arc during the DP -- insert_stations_dual_guided
         rebuilds the corridor table and solves an LP internally, too
         expensive for the O(n^2) inner loop. Off by default.
+    corridor : precomputed via build_corridor_table(instance), reused across
+        every prins_split call in a GA run (built once in run_ga's setup,
+        matching how nn_lists is precomputed once, not rebuilt per
+        individual). If None, built internally as before -- kept for
+        standalone/test callers. build_corridor_table only depends on
+        static instance geometry, never on the giant_tour or generation, so
+        rebuilding it per call changes nothing except cost: profiled at
+        85% of total run_ga time on a 100-customer/21-station instance
+        (0.106s x once per chromosome evaluation), the actual reason a
+        "GA is slow at Schneider-large scale" investigation (M8 prep)
+        turned out to be a performance bug, not a GA quality one -- every
+        C5-scale investigation this session was too small to ever notice
+        it (m7.md's twenty-eighth finding).
 
     Returns
     -------
@@ -110,12 +124,15 @@ def prins_split(
         elev_delta = instance.elevation_delta_m
         elev = instance.elevation_m
 
-    # Pre-build corridor table (only needed for Schneider-style instances)
-    corridor = (
-        build_corridor_table(instance)
-        if instance.stations and use_station_insertion
-        else None
-    )
+    # Pre-build corridor table (only needed for Schneider-style instances),
+    # unless the caller already has one to reuse (see the `corridor` param
+    # docstring above). use_station_insertion=False always wins regardless
+    # of what the caller passed in, matching its documented meaning (T1/T2
+    # cascade calls where station insertion is handled by the LP directly).
+    if not use_station_insertion:
+        corridor = None
+    elif corridor is None:
+        corridor = build_corridor_table(instance) if instance.stations else None
 
     for i in range(n):
         if dist_table[i] == inf:

@@ -31,11 +31,19 @@ from evrp.paths import project_root
 
 
 def _load_instance(path: Path):
-    """Auto-detect parser by filename or try both."""
-    stem = path.stem.upper()
-    if stem.startswith("C") or stem.startswith("R") or stem.startswith("RC"):
-        return parse_solomon(path)
-    # Schneider files don't have those prefixes
+    """Dispatch by file extension: Schneider benchmark files are .txt,
+    Solomon files are .csv. Previously both branches called parse_solomon
+    unconditionally -- Schneider files were silently mis-parsed with the
+    wrong format (no energy_rate/station metadata at all), and this
+    script's run_ga call also still unpacked the pre-M6 4-tuple return
+    (routes, cost, generations, n_evaluations) where run_ga has returned
+    a 5-tuple (...+ diagnostics) since local search/biased fitness/
+    adaptive penalties were added -- this script would have crashed on
+    the very first call. Both fixed together while resurrecting it for
+    M8 (see m7.md).
+    """
+    if path.suffix == ".txt":
+        return parse_schneider(path)
     return parse_solomon(path)
 
 
@@ -115,7 +123,7 @@ def main() -> int:
     print()
 
     t0 = time.perf_counter()
-    routes, best_cost, generations, n_evals = run_ga(
+    routes, best_cost, generations, n_evals, diagnostics = run_ga(
         instance, vehicle, energy_model, stations, config, seed=args.seed
     )
     wall = time.perf_counter() - t0
@@ -129,6 +137,8 @@ def main() -> int:
     total_distance = 0.0
     total_tw_violation = 0.0
     total_cap_violation = 0.0
+    total_soc_violation = 0.0
+    total_charging_cost = 0.0
     feasible_routes = 0
     violating_customers: set[int] = set()
     for route in routes:
@@ -138,16 +148,27 @@ def main() -> int:
         total_distance += result.cost.distance
         total_tw_violation += result.violations["time_window"]
         total_cap_violation += result.violations["capacity"]
+        # SoC violations were previously ignored entirely here -- a route
+        # with a real energy shortfall would have been reported feasible
+        # as long as TW/capacity were clean, the same "tier-agnostic
+        # feasibility" gap fixed elsewhere in the GA engine this session
+        # (m7.md).
+        total_soc_violation += result.violations["soc"]
+        total_charging_cost += result.cost.battery
         if result.feasible:
             feasible_routes += 1
         else:
-            # Customers contributing to TW violation — heuristic: all in route
+            # Customers contributing to a violation — heuristic: all in route
             for node in route:
                 if node != 0:
                     violating_customers.add(node)
 
     n_vehicles_used = len(routes)
-    is_feasible = (total_tw_violation == 0.0 and total_cap_violation == 0.0)
+    is_feasible = (
+        total_tw_violation == 0.0
+        and total_cap_violation == 0.0
+        and total_soc_violation == 0.0
+    )
 
     print(f"\nFeasible: {is_feasible}")
     print(f"Total distance: {total_distance:.4f}")
@@ -155,6 +176,8 @@ def main() -> int:
     print(f"Routes feasible: {feasible_routes}/{len([r for r in routes if len(r) > 2])}")
     print(f"TW violation total: {total_tw_violation:.4f} s")
     print(f"Capacity violation total: {total_cap_violation:.4f} kg")
+    print(f"SoC violation total: {total_soc_violation:.4f} kWh")
+    print(f"Charging cost: {total_charging_cost:.4f}")
     print(f"Customers on violating routes: {len(violating_customers)}")
 
     bk = _best_known(instance_name)
@@ -197,6 +220,8 @@ def main() -> int:
         "n_vehicles_used": n_vehicles_used,
         "tw_violation_total": total_tw_violation,
         "cap_violation_total": total_cap_violation,
+        "soc_violation_total": total_soc_violation,
+        "charging_cost": total_charging_cost,
         "n_violating_customers": len(violating_customers),
         "best_known_distance": bk,
         "best_known_vehicles": bk_vehicles,

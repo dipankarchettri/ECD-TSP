@@ -1,0 +1,63 @@
+# M8 static results pilot (docs/07 sec 7.3 week 8; docs/08 sec E2).
+#
+# Full E2 spec is 56 large Schneider instances x 30 seeds -- not feasible
+# in one interactive session (same situation RQ1 and the M7 gate faced).
+# Scoped pilot instead: one instance per Schneider family (C/R/RC), chosen
+# from the 10 large instances with a best-known reference now populated
+# in data/instances/benchmark/best_known.yaml (see m7.md) -- otherwise
+# "gap to best-known" has nothing to report against.
+#
+# Base parameters copied from configs/ga.yaml; M6 features (local search,
+# biased fitness, adaptive penalties + sub-populations) turned ON here --
+# configs/ga.yaml's own checked-in default has them OFF (the M5-only
+# baseline), which is what run_static.py used unmodified until this file
+# existed, producing a 92.8% gap on r205_21 in a smoke test. Every
+# experiment this session (RQ1, M7 gate verification) enabled these three
+# explicitly; this file makes that the actual on-disk default for a real
+# run rather than a Python-side override each time.
+
+population_size: 25
+offspring_per_generation: 40
+p_mutation: 0.10
+crossover_rate: 0.85
+tournament_size: 3
+elite_count: 1
+budget_seconds: 60
+restart_threshold: 2000
+max_generations: 100000
+seed: 42
+c_vehicle: 1000.0
+nn_seed_fraction: 0.25
+
+# Only use_local_search is enabled here, matching RQ1's exact settings
+# (the only prior large-Schneider-instance GA usage this session, and the
+# only combination actually verified fast at this scale). use_biased_fitness
+# and use_subpops_and_adaptive were never tested together with real
+# stations/energy before this pilot -- the M6 ablation only ran on Solomon
+# C101 (no energy model, no stations, so insert_stations/corridor cost
+# never entered its timing at all). use_subpops_and_adaptive in particular
+# sets relaxed=True, which disables split.py's `if TW > 0 and not relaxed:
+# break` pruning -- confirmed directly (m7.md's twenty-ninth finding): a
+# single prins_split call on r205_21 (100 customers) went from 0.006s to
+# 4.79s (800x) with relaxed=True, because the DP no longer prunes
+# TW-violating segments early and now runs the expensive station-repair
+# path on almost every O(n^2) candidate arc instead of a handful. Left off
+# for this pilot; a real fix (bounding relaxed-mode segment growth some
+# other way) is a separate piece of work, not attempted here.
+use_local_search: true
+p_ls: 0.20
+ls_max_evals: 200
+ls_time_share_warn: 0.50
+
+use_biased_fitness: false
+n_elite: 8
+n_close: 5
+
+use_subpops_and_adaptive: false
+target_feasible_frac: 0.20
+omega_cap: 500.0
+omega_tw: 1.0
+omega_soc: 500.0
+omega_min: 1.0
+omega_max: 10000.0
+penalty_adapt_interval: 100
