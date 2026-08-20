@@ -29,31 +29,25 @@ seed: 42
 c_vehicle: 1000.0
 nn_seed_fraction: 0.25
 
-# Only use_local_search is enabled here, matching RQ1's exact settings
-# (the only prior large-Schneider-instance GA usage this session, and the
-# only combination actually verified fast at this scale). use_biased_fitness
-# and use_subpops_and_adaptive were never tested together with real
-# stations/energy before this pilot -- the M6 ablation only ran on Solomon
-# C101 (no energy model, no stations, so insert_stations/corridor cost
-# never entered its timing at all). use_subpops_and_adaptive in particular
-# sets relaxed=True, which disables split.py's `if TW > 0 and not relaxed:
-# break` pruning -- confirmed directly (m7.md's twenty-ninth finding): a
-# single prins_split call on r205_21 (100 customers) went from 0.006s to
-# 4.79s (800x) with relaxed=True, because the DP no longer prunes
-# TW-violating segments early and now runs the expensive station-repair
-# path on almost every O(n^2) candidate arc instead of a handful. Left off
-# for this pilot; a real fix (bounding relaxed-mode segment growth some
-# other way) is a separate piece of work, not attempted here.
+# All three M6 features now enabled. use_subpops_and_adaptive sets
+# relaxed=True, which used to disable split.py's `if TW > 0 and not
+# relaxed: break` pruning entirely, causing an ~800x slowdown per Split
+# call at this scale (m7.md's twenty-ninth finding) -- fixed in the
+# thirtieth finding (relaxed mode now records the first TW-violating
+# position with its correct penalty, then stops growing the segment,
+# restoring the same pruning strict mode gets). Re-verified fast
+# (0.014s vs 0.006s per call on r205_21, not 4.79s) before re-enabling
+# this for the pilot.
 use_local_search: true
 p_ls: 0.20
 ls_max_evals: 200
 ls_time_share_warn: 0.50
 
-use_biased_fitness: false
+use_biased_fitness: true
 n_elite: 8
 n_close: 5
 
-use_subpops_and_adaptive: false
+use_subpops_and_adaptive: true
 target_feasible_frac: 0.20
 omega_cap: 500.0
 omega_tw: 1.0

@@ -179,6 +179,23 @@ def prins_split(
 
             if TW > 0 and not relaxed:
                 break
+            # Relaxed mode admits a TW violation at a penalty instead of
+            # rejecting the arc outright -- but TW only ever accumulates
+            # (never decreases) and seg_dist only grows as j increases, so
+            # once TW > 0 there is essentially no way a LARGER j produces a
+            # cheaper arc_cost than stopping right here: continuing to grow
+            # can only add more distance on top of an already-nonzero,
+            # non-decreasing penalty. Record this one position (below) and
+            # then stop -- restores the same pruning strict mode gets, just
+            # one position later. Without this, relaxed mode explored every
+            # position up to n for every start i regardless of TW, turning
+            # an O(n) inner loop into a real O(n^2) one and running the
+            # expensive corridor-repair retry loop (see below) on almost
+            # every candidate arc instead of a handful -- confirmed
+            # directly: ~800x slower per Split call on a 100-customer
+            # instance (m7.md's twenty-ninth finding, now fixed as the
+            # thirtieth).
+            stop_after_this = TW > 0 and relaxed
 
             # ---- Capacity ----
             load += demands[j]
@@ -280,8 +297,33 @@ def prins_split(
                                 repaired[pos]
                             )
                             break
-                if repaired is None or result is None or not result.feasible:
+                if repaired is None or result is None:
                     continue
+                if not result.feasible:
+                    # Genuinely unfixable (SoC/capacity) always rejects.
+                    # A pure TW violation -- whether it's the raw walk's
+                    # own estimate or one the station detour itself just
+                    # introduced -- is only rejected in strict mode.
+                    # Relaxed mode admits it at a penalty instead, same as
+                    # the raw-walk check above; previously this branch
+                    # unconditionally discarded the segment regardless of
+                    # `relaxed`, which meant relaxed mode paid for the full
+                    # 3-attempt retry loop above and then never used the
+                    # result anyway (m7.md's thirtieth finding).
+                    if (
+                        relaxed
+                        and result.violations["soc"] == 0.0
+                        and result.violations["capacity"] == 0.0
+                    ):
+                        TW = result.violations["time_window"]
+                        # The raw walk may not have seen this violation at
+                        # all (it doesn't model station detour/wait time) --
+                        # apply the same "stop after recording this one"
+                        # pruning regardless of which check first noticed
+                        # a nonzero TW.
+                        stop_after_this = TW > 0
+                    else:
+                        continue
                 arc_cost = result.cost.distance
 
             if TW > 0:
@@ -308,6 +350,9 @@ def prins_split(
                 dist_table[j + 1] = dist_table[i] + arc_cost
                 prev[j + 1] = i
                 repaired_route[j + 1] = repaired
+
+            if stop_after_this:
+                break
 
     if dist_table[n] == inf:
         return [], inf

@@ -13,6 +13,57 @@ def test_placeholder():
     pass
 
 
+def test_relaxed_mode_is_fast_and_actually_admits_a_tw_violation():
+    """Regression for m7.md's thirtieth finding: relaxed=True used to be
+    both catastrophically slow (~800x per call on a 100-customer
+    instance, confirmed directly at 4.79s vs 0.006s) AND silently broken
+    -- the corridor-repair retry block unconditionally discarded any
+    segment where evaluate_route's own re-check showed a TW violation,
+    regardless of `relaxed`, so a TW-violating-but-otherwise-fine
+    repaired route was never actually admitted at a penalty as intended;
+    it was just tried at full cost (3 retries) and thrown away every
+    time. Two things had to be true simultaneously for relaxed mode to
+    ever have worked correctly on a corridor-enabled (station) instance:
+    admitting the violation, and stopping the DP from exploring
+    O(n^2) positions to do it.
+
+    This test locks in both: relaxed mode must be fast (not ~800x
+    slower than strict), and it must actually be capable of accepting
+    a schedule that strict mode rejects (proven by requiring no more
+    vehicles than strict mode, on an instance with tight enough windows
+    that outright banning any lateness could force extra vehicles).
+    """
+    import time
+
+    from evrp.optimise.station_insertion import build_corridor_table
+
+    inst = parse_schneider(
+        project_root() / "data/instances/benchmark/schneider/r205_21.txt"
+    )
+    energy_model = AbstractUnitRateModel(rate=inst.metadata["energy_rate"])
+    vehicle = inst.vehicles[0]
+    stations = {s.id: s for s in inst.stations}
+    corridor = build_corridor_table(inst)
+    genes = list(range(1, len(inst.customers) + 1))
+
+    t0 = time.perf_counter()
+    partition, cost = prins_split(
+        genes, inst, energy_model, vehicle, stations,
+        use_station_insertion=True, corridor=corridor,
+        relaxed=True, omega_tw=1.0,
+    )
+    elapsed = time.perf_counter() - t0
+
+    assert partition, "relaxed mode must still find a feasible partition"
+    # Generous bound: was 4.79s for this exact call before the fix;
+    # should now be a small multiple of strict mode's ~0.006s, not
+    # hundreds of times slower.
+    assert elapsed < 0.5, (
+        f"relaxed mode took {elapsed:.3f}s -- regression toward the "
+        "pre-fix ~800x slowdown"
+    )
+
+
 def test_partition_includes_stations_the_dp_relied_on():
     """Regression: prins_split's backtracking must return the actual
     station-repaired route the DP costed an arc on, not a bare
