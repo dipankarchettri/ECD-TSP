@@ -54,4 +54,15 @@ omega_tw: 1.0
 omega_soc: 500.0
 omega_min: 1.0
 omega_max: 10000.0
-penalty_adapt_interval: 100
+# penalty_adapt_interval=100 (configs/ga.yaml's default) was tuned for
+# Solomon C101 in the M6 ablation, which has no energy model or stations
+# and reaches thousands of generations in the same wall-clock budget --
+# adaptation firing every 100 generations is a reasonable cadence there.
+# On a 100-customer/21-station Schneider instance, 60s only reaches
+# ~50-90 generations total, so interval=100 NEVER fires even once --
+# confirmed directly: `diag['adapt_events']` was empty across every run
+# in the M8 pilot's full-M6-feature-set config. The entire "adaptive"
+# part of adaptive penalties was silently dead weight, stuck at its
+# static initial weights for the whole run (m7.md's thirty-first
+# finding). Lowered to 10 here so it actually adapts at this scale.
+penalty_adapt_interval: 10
