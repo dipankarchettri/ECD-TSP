@@ -29,25 +29,29 @@ seed: 42
 c_vehicle: 1000.0
 nn_seed_fraction: 0.25
 
-# All three M6 features now enabled. use_subpops_and_adaptive sets
-# relaxed=True, which used to disable split.py's `if TW > 0 and not
-# relaxed: break` pruning entirely, causing an ~800x slowdown per Split
-# call at this scale (m7.md's twenty-ninth finding) -- fixed in the
-# thirtieth finding (relaxed mode now records the first TW-violating
-# position with its correct penalty, then stops growing the segment,
-# restoring the same pruning strict mode gets). Re-verified fast
-# (0.014s vs 0.006s per call on r205_21, not 4.79s) before re-enabling
-# this for the pilot.
+# Reverted to `use_local_search` only for the numbers this pilot
+# actually reports. All three M6 features were tried here (both with
+# penalty_adapt_interval=100 and, after the thirty-first finding, =10)
+# and neither variant beat this simpler config on any of the three
+# pilot instances -- see m7.md's thirtieth/thirty-first findings and
+# results/e2_static_results.md's three-way comparison table. The
+# relaxed-mode Split performance bug (twenty-ninth/thirtieth findings)
+# and the dead adaptive-penalty interval (thirty-first finding) are
+# both real, confirmed, fixed bugs -- but fixing them did not make the
+# full feature set outperform `use_local_search` alone at this scale,
+# which points to a separate re-tuning need (the feature set's other
+# parameters were implicitly chosen against Solomon C101, not an
+# energy/station-heavy Schneider instance), not a remaining bug.
 use_local_search: true
 p_ls: 0.20
 ls_max_evals: 200
 ls_time_share_warn: 0.50
 
-use_biased_fitness: true
+use_biased_fitness: false
 n_elite: 8
 n_close: 5
 
-use_subpops_and_adaptive: true
+use_subpops_and_adaptive: false
 target_feasible_frac: 0.20
 omega_cap: 500.0
 omega_tw: 1.0
