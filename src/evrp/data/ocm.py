@@ -187,10 +187,16 @@ def _parse_osm(nodes: list[dict]) -> list[dict]:
                 if power_kw:
                     break
         if power_kw is None:
-            try:
-                power_kw = float(tags.get("capacity", 0.0))
-            except (ValueError, TypeError):
-                power_kw = IMPUTE_AC_KW
+            # OSM's "capacity" tag is bay/socket count, not power rating --
+            # it was being read here as a power fallback, and its missing
+            # default of 0.0 survived as a genuine station power_kw=0.0
+            # (a division-by-zero waiting to happen at charge time)
+            # instead of triggering the imputation rule below, since 0.0
+            # is not None. 31 of 180 stations in the Bengaluru instance
+            # (17%, well above the metadata's reported 12.2% imputation
+            # fraction) had this exact defect, found running the physics
+            # energy model against this instance for the first time.
+            power_kw = IMPUTE_AC_KW
         stations.append(
             {
                 "source": "osm",

@@ -24,7 +24,7 @@ from evrp.data.haversine import HaversineProvider
 from evrp.data.ocm import fetch_stations
 from evrp.data.osrm import OSRMProvider
 from evrp.data.weather import fetch_temperature
-from evrp.domain.entities import Depot, Instance, LatLon, Vehicle
+from evrp.domain.entities import Customer, Depot, Instance, LatLon, Station, Vehicle
 from evrp.rng import make_rng
 
 logger = logging.getLogger(__name__)
@@ -62,11 +62,26 @@ def _check_feasibility(
         band = "≤50 kW" if kw <= 50 else ("≤150 kW" if kw <= 150 else ">150 kW")
         stations_by_power[band] = stations_by_power.get(band, 0) + 1
 
+    dur = instance.duration_s
     for i in range(1, N + 1):
         # Depot → customer.
         d_depot = dist[0, i]
         if not math.isfinite(d_depot) or d_depot > max_range_m:
             failures.append(f"customer {i}: unreachable from depot (dist={d_depot})")
+            continue
+
+        # Time-window reachability: the vehicle must be able to physically
+        # arrive from the depot before the window closes, regardless of
+        # route order. Checked separately from energy/range above --
+        # a customer can be within battery range and still have a window
+        # that closes before the drive time from the depot elapses.
+        travel_s = dur[0, i]
+        customer = instance.customers[i - 1]
+        if math.isfinite(travel_s) and travel_s > customer.tw_end:
+            failures.append(
+                f"customer {i}: time window closes at {customer.tw_end:.0f}s "
+                f"but depot travel time alone is {travel_s:.0f}s"
+            )
             continue
 
         # Customer → depot directly.
@@ -238,6 +253,29 @@ def build_instance(
         cust_stats["sep_rejected"],
     )
 
+    # ---- Renumber stations to the project-wide node-id convention ----
+    # (depot=0, customers 1..N_c, stations N_c+1..N-1). `fetch_stations`
+    # (ocm.py) assigns each Station.id from the source system's own POI
+    # id (an OpenChargeMap or OSM identifier), which is an arbitrary
+    # external number with no relationship to the customer id range and
+    # can (and, for this project's own Bengaluru instance, did) collide
+    # with customer ids 1..N_c. That collision made every station-id
+    # filter elsewhere in the codebase (e.g.
+    # `evrp.ga.engine._routes_to_chromosome`, which excludes
+    # `station_ids` when re-encoding a route into a customer-only
+    # chromosome) silently also exclude every customer whose id happened
+    # to match a station's raw external id, discovered only when this
+    # instance was first run through the full GA pipeline end-to-end.
+    n_customers = len(customers)
+    stations = tuple(
+        Station(
+            id=n_customers + 1 + i,
+            coords=s.coords, power_kw=s.power_kw,
+            tw_start_s=s.tw_start_s, tw_end_s=s.tw_end_s, price=s.price,
+        )
+        for i, s in enumerate(stations)
+    )
+
     # ---- Depot ----
     depot = Depot(
         coords=LatLon(dc.depot_lat, dc.depot_lon),
@@ -284,6 +322,37 @@ def build_instance(
             "Depot cannot reach any customer — OSRM may be down or bbox is empty. "
             "Check routing backend or pass --provider haversine."
         )
+
+    # ---- Guarantee every customer's time window is reachable from the
+    # depot ---- `sample_customers` (customers.py) assigns each window a
+    # Solomon-style random offset with no knowledge of real driving
+    # distance, since the routing matrix does not exist yet at that
+    # point in the pipeline. On a small synthetic grid (Schneider-scale)
+    # this is harmless; on a real, geographically spread city instance it
+    # can (and, for the first real Bengaluru build, did) produce windows
+    # that close before the vehicle could physically arrive from the
+    # depot at all, regardless of route order -- found running the GA
+    # against this instance for the first time and seeing it converge to
+    # zero feasible routes across an entire population. `_check_feasibility`
+    # below only ever checked energy/range reachability, never time, which
+    # is why this went undetected. Shift each window forward to start no
+    # earlier than the real depot travel time, preserving its width.
+    customers = tuple(
+        Customer(
+            id=c.id, demand_kg=c.demand_kg, service_time_s=c.service_time_s,
+            tw_start=max(c.tw_start, math.ceil(duration_s[0, c.id])),
+            tw_end=(
+                c.tw_end
+                if c.tw_start >= duration_s[0, c.id]
+                else min(
+                    math.ceil(duration_s[0, c.id]) + (c.tw_end - c.tw_start),
+                    ic.horizon_s,
+                )
+            ),
+            coords=c.coords,
+        )
+        for c in customers
+    )
 
     # ---- Elevation ----
     if elevation:

@@ -17,7 +17,7 @@ from evrp.data.customers import sample_customers
 from evrp.data.elevation import _moving_average, compute_elevation
 from evrp.data.haversine import HaversineProvider
 from evrp.data.instance_builder import _check_feasibility
-from evrp.data.ocm import merge_stations
+from evrp.data.ocm import IMPUTE_AC_KW, _parse_osm, merge_stations
 from evrp.data.osrm import OSRMProvider, _parse_table
 from evrp.domain.entities import Customer, Depot, Instance, LatLon, Station, Vehicle
 
@@ -618,6 +618,8 @@ class TestFeasibility:
         n = dist_matrix.shape[0]
         coords = [LatLon(float(i), float(i)) for i in range(n)]
         elev = np.zeros(n)
+        duration_matrix = np.full_like(dist_matrix, 60.0)
+        np.fill_diagonal(duration_matrix, 0.0)
         inst = Instance(
             metadata={"seed": 1, "name": "test", "bbox": {"name": "test"}},
             depot=Depot(coords=coords[0], tw_start_s=0.0, tw_end_s=28800.0),
@@ -627,7 +629,7 @@ class TestFeasibility:
                     demand_kg=50.0,
                     service_time_s=300.0,
                     tw_start=0.0,
-                    tw_end=7200.0,
+                    tw_end=28800.0,
                     coords=coords[i + 1],
                 )
                 for i in range(n - 2)
@@ -645,7 +647,13 @@ class TestFeasibility:
                 ),
             ),
             distance_m=dist_matrix,
-            duration_s=dist_matrix.copy(),
+            # Deliberately decoupled from distance_m: these tests probe
+            # energy/range reachability only, and reusing distance_m as
+            # duration_s (e.g. 150000m -> 150000s) made unrelated
+            # deliberately-far distances collide with the time-window
+            # check added after the Bengaluru instance's real-world time
+            # windows were found to ignore depot travel time entirely.
+            duration_s=duration_matrix,
             elevation_m=elev,
             elevation_delta_m=None,
             temperature_c=None,
@@ -686,10 +694,72 @@ class TestFeasibility:
         stats = _check_feasibility(inst, inst.vehicles[0])
         assert stats["failures"] == []
 
+    def test_time_window_unreachable_from_depot_is_a_failure(self):
+        """A customer whose window closes before the depot-travel *time*
+        elapses is infeasible regardless of route order or energy range --
+        found running the physics energy model against the real Bengaluru
+        instance for the first time: `sample_customers` (customers.py)
+        assigns windows with a random offset that has no knowledge of real
+        depot travel time, which is harmless on a small synthetic grid but
+        produced structurally-unreachable windows on a real, spread-out
+        city instance (16 of 100 customers, in that case). This check must
+        catch it even when the customer is well within energy range.
+        """
+        n = 5
+        dist = np.full((n, n), 10000.0, dtype=float)  # well within energy range
+        np.fill_diagonal(dist, 0.0)
+        inst = self._make_instance(dist)
+        # Override just customer 2's duration_s and window: energy-feasible
+        # (10 km, same as every other pair) but a window that closes long
+        # before a realistic depot-to-customer drive time would elapse.
+        import dataclasses
+
+        long_duration = inst.duration_s.copy()
+        long_duration[0, 2] = 20000.0  # 5.5 hours to reach customer 2
+        tight_customers = tuple(
+            dataclasses.replace(c, tw_end=3600.0) if c.id == 2 else c
+            for c in inst.customers
+        )
+        inst = dataclasses.replace(
+            inst, duration_s=long_duration, customers=tight_customers
+        )
+        with pytest.raises(RuntimeError, match="Feasibility check failed"):
+            _check_feasibility(inst, inst.vehicles[0])
+
 
 # ======================================================================== #
 # Customers — reproducibility (no network)
 # ======================================================================== #
+
+
+class TestOSMStationPowerImputation:
+    """A station with no power tags at all must be imputed to a positive
+    default, never left at power_kw=0.0 -- a real bug found running the
+    physics energy model against the Bengaluru instance for the first
+    time: OSM's "capacity" tag (bay/socket count) was being read as a
+    power-rating fallback, and its missing-tag default of 0.0 survived as
+    a genuine station power_kw=0.0 (silently bypassing the imputation
+    rule, since 0.0 is not None) rather than triggering `IMPUTE_AC_KW`.
+    31 of 180 real stations in that instance had this defect.
+    """
+
+    def test_station_with_no_power_tags_is_imputed_not_zero(self):
+        nodes = [{
+            "type": "node", "lat": 12.9, "lon": 77.6, "id": 1,
+            "tags": {"amenity": "charging_station"},  # no power/capacity tags
+        }]
+        stations = _parse_osm(nodes)
+        assert len(stations) == 1
+        assert stations[0]["max_power_kw"] == IMPUTE_AC_KW
+        assert stations[0]["max_power_kw"] > 0
+
+    def test_station_with_explicit_power_tag_is_used_directly(self):
+        nodes = [{
+            "type": "node", "lat": 12.9, "lon": 77.6, "id": 2,
+            "tags": {"socket:type2:output": "22kW"},
+        }]
+        stations = _parse_osm(nodes)
+        assert stations[0]["max_power_kw"] == 22.0
 
 
 class TestCustomers:

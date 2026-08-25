@@ -231,11 +231,17 @@ def evaluate_route(
             arc_elev = 0.0
 
         arc = Arc(prev, curr, arc_dist, arc_dur, arc_elev)
-        temp_c = (
-            float(instance.temperature_c[curr])
-            if instance.temperature_c is not None
-            else 22.0
-        )
+        if instance.temperature_c is not None:
+            # temperature_c is an hourly series over the horizon ("hour 0
+            # = start of horizon", instance_builder.py), not per-node --
+            # index by elapsed simulation time (depart, the time leaving
+            # `prev`), not by the node id `curr`.
+            hours_elapsed = (depart - instance.depot.tw_start_s) / 3600.0
+            hour_idx = int(hours_elapsed + (instance.temperature_start_hour or 0))
+            hour_idx = max(0, min(hour_idx, len(instance.temperature_c) - 1))
+            temp_c = float(instance.temperature_c[hour_idx])
+        else:
+            temp_c = 22.0
         energy = energy_model.arc_energy(arc, payload_kg, temp_c)
 
         soc_kwh -= energy
