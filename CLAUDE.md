@@ -79,3 +79,23 @@ python scripts/run_dynamic.py  --config configs/experiment/<name>.yaml
 - Big-M values must be tightened per-arc. `M = 1e6` will stop the MILP ever closing.
 - Comparing a physics energy model against an uncalibrated constant-rate model measures
   calibration error, not model fidelity. Calibrate first.
+
+## Deferred feature ideas (not started, not scheduled)
+
+- **Hard fleet-size cap (limited-fleet scenario).** Today `Split`
+  (`src/evrp/optimise/split.py`) is unconstrained-fleet: the DP's number of
+  segments (=vehicles) is a free variable, only discouraged via the soft
+  `c_vehicle` cost — there is no `max_vehicles` anywhere in the codebase, so a
+  "customer only has N vehicles available" scenario cannot currently be
+  expressed, soft or hard. Not on the out-of-scope list in `docs/01` §1.3; the
+  documented MILP in `docs/03` already frames the fleet as a bounded index set
+  `K`, so this is a real gap in the heuristic layer, not a deliberate
+  exclusion. Fix sketched (not yet implemented): extend `Split`'s DP from
+  `dist_table[j]` to `dist_table[k][j]` (cost using *exactly* `k` segments,
+  `O(n²·K)`), take the best `k ≤ K` at the end; if `K` vehicles genuinely can't
+  cover every customer, follow the project's elastic-slack convention
+  (penalize unserved customers, don't hard-fail) rather than rejecting the
+  individual outright; thread `max_vehicles` through `GAConfig` → `engine.py`
+  → every `prins_split` call site; add a regression test asserting the GA
+  respects a cap set below the unconstrained optimum's vehicle count.
+  Deliberately deferred — revisit when asked.

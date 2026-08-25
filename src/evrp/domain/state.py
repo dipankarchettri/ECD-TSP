@@ -51,3 +51,8 @@ class FleetState:
     vehicles: dict[int, VehicleState] = field(default_factory=dict)
     pending_requests: list = field(default_factory=list)
     station_status: dict[int, StationStatus] = field(default_factory=dict)
+    # CUSTOMER_CANCEL removes a customer from every plan without serving it --
+    # invariant 2 (docs/02 sec 2.6) still requires it accounted for somewhere,
+    # so it moves here rather than vanishing (docs/05 sec 5.7 check 1,
+    # conservation: served + rejected + unserved_at_horizon = all customers).
+    cancelled: list = field(default_factory=list)

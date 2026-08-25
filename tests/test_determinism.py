@@ -10,8 +10,6 @@ so any mismatch here isolates a fleet-state-manager/simulator bug.
 
 from __future__ import annotations
 
-import pytest
-
 from evrp.config import GAConfig
 from evrp.data.benchmark import parse_schneider
 from evrp.dynamic.engine import run_dynamic
@@ -81,13 +79,17 @@ class TestDoD0StaticEquivalence:
         visited = [n for route in routes for n in route if n in customer_ids]
         assert sorted(visited) == sorted(customer_ids)
 
-    def test_nonzero_disruption_rate_not_yet_implemented(self):
-        """Anything beyond dod=0 needs the rolling-horizon controller,
-        which is future work (thesis sec:future-work item 1)."""
+    def test_nonzero_disruption_rate_runs_and_preserves_conservation(self):
+        """NEW_REQUEST rolling-horizon repair (Week 11, P1 scope) -- see
+        evrp.dynamic.reoptimise's module docstring for what's covered."""
         inst, vehicle, energy_model, stations = _load()
         cfg = _config()
-        with pytest.raises(NotImplementedError):
-            run_dynamic(
-                inst, vehicle, energy_model, stations, cfg, seed=7,
-                disruption_rate=0.1,
-            )
+
+        routes, _cost, *_ = run_dynamic(
+            inst, vehicle, energy_model, stations, cfg, seed=7,
+            disruption_rate=50.0,  # high rate: guarantee >=1 event on a small horizon
+        )
+
+        customer_ids = {c.id for c in inst.customers}
+        visited = [n for route in routes for n in route if n in customer_ids]
+        assert sorted(visited) == sorted(customer_ids)

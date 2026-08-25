@@ -1,33 +1,64 @@
-"""Discrete-event simulator.
+"""Discrete-event simulator (docs/05 sec 5.3).
 
-Only the empty-queue path is implemented: with zero disruption events
-(the dod=0 case), `run()` has nothing to dispatch and returns immediately.
-Event dispatch to a re-optimisation policy is future work (thesis
-sec:future-work item 1) -- P1-P4 don't exist yet, so there is nothing to
-call even if an event were scheduled.
+Dispatches each pre-generated disruption event to `reoptimise()`
+(evrp.dynamic.reoptimise, P1-scope only -- see its module docstring for
+what's covered and what's deferred). No position/SoC interpolation between
+events (docs/05 sec 5.3's `advance_clock_to`) -- this milestone tracks the
+executed/committed/planned split structurally, not a continuous vehicle
+position, so there is nothing to interpolate yet; `self.clock` only
+advances to each event's own timestamp.
 """
 
 from __future__ import annotations
 
 import heapq
 
-from evrp.dynamic.events import Event
+from evrp.config import GAConfig
+from evrp.domain.entities import Instance, Vehicle
+from evrp.dynamic.events import Event, event_priority
+from evrp.dynamic.fleet_manager import FleetManager
+from evrp.dynamic.reoptimise import ReoptimiseOutcome, reoptimise
+from evrp.model.energy import EnergyModel
 
 
 class Simulator:
-    def __init__(self, horizon_s: float):
+    def __init__(
+        self,
+        horizon_s: float,
+        fleet: FleetManager | None = None,
+        policy=None,
+        instance: Instance | None = None,
+        vehicle: Vehicle | None = None,
+        energy_model: EnergyModel | None = None,
+        stations: dict[int, object] | None = None,
+        config: GAConfig | None = None,
+        seed: int = 42,
+    ):
         self.horizon_s = horizon_s
-        self._queue: list[tuple[float, int, Event]] = []
+        self._queue: list[tuple[float, int, int, Event]] = []
         self.clock = 0.0
+        self.fleet = fleet
+        self.policy = policy
+        self.instance = instance
+        self.vehicle = vehicle
+        self.energy_model = energy_model
+        self.stations = stations
+        self.config = config
+        self.seed = seed
+        self.outcomes: list[ReoptimiseOutcome] = []
 
     def schedule(self, event: Event):
-        heapq.heappush(self._queue, (event.time, id(event), event))
+        heapq.heappush(
+            self._queue, (event.time, event_priority(event), id(event), event)
+        )
 
     def run(self) -> None:
-        if self._queue:
-            raise NotImplementedError(
-                "Event dispatch is not implemented -- only the empty-queue "
-                "(dod=0) path works. Re-optimisation policies P1-P4 and the "
-                "rolling-horizon controller are future work."
+        while self._queue:
+            t, _priority, _tiebreak, event = heapq.heappop(self._queue)
+            self.clock = t
+            outcome = reoptimise(
+                event, self.fleet, self.policy, self.instance, self.vehicle,
+                self.energy_model, self.stations, self.config, self.seed,
             )
-        self.clock = self.horizon_s
+            self.outcomes.append(outcome)
+        self.clock = max(self.clock, self.horizon_s)

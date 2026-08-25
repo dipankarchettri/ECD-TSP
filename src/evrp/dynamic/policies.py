@@ -96,10 +96,24 @@ def _haversine_km(a, b) -> float:
     return 2 * r * math.asin(math.sqrt(h))
 
 
+def _event_coords(event: Event, instance: Instance):
+    """Resolve an event's spatial anchor: an explicit `coords` payload, or
+    (for NEW_REQUEST/CUSTOMER_CANCEL referencing an already-known customer
+    -- docs/01 sec 1.2's `C_dynamic` release model, evrp.dynamic.reoptimise)
+    the coords of `payload["customer_id"]`."""
+    coords = event.payload.get("coords")
+    if coords is not None:
+        return coords
+    customer_id = event.payload.get("customer_id")
+    if customer_id is not None:
+        return instance.customers_by_id(customer_id).coords
+    return None
+
+
 def _nearest_vehicle_to_request(
     event: Event, state: FleetState, instance: Instance
 ) -> int | None:
-    coords = event.payload.get("coords")
+    coords = _event_coords(event, instance)
     if coords is None or not state.vehicles:
         return next(iter(state.vehicles), None)
     best_vid, best_dist = None, float("inf")
@@ -197,7 +211,7 @@ class PolicyP3(_BasePolicy):
 
     def scope(self, event: Event, state: FleetState) -> set[int]:
         base = self._base_scope(event, state)
-        center = event.payload.get("coords")
+        center = _event_coords(event, self.instance)
         if center is None or not base:
             return base
         in_radius = set()
