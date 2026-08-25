@@ -44,7 +44,10 @@ def fetch_route_geometry(
             cache_path.unlink(missing_ok=True)
 
     coords_str = ";".join(f"{lon},{lat}" for lon, lat in pairs)
-    url = f"{osrm_base_url}/route/v1/driving/{coords_str}?overview=full&geometries=geojson"
+    url = (
+        f"{osrm_base_url}/route/v1/driving/{coords_str}"
+        "?overview=full&geometries=geojson"
+    )
     try:
         with urllib.request.urlopen(url, timeout=10) as resp:
             data = json.loads(resp.read().decode())

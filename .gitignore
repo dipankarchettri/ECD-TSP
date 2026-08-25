@@ -22,6 +22,11 @@ data/raw/
 # Regenerable distance/duration matrix cache, keyed by instance hash
 data/cache/
 
+# api/'s OSRM road-geometry cache and the live session's cached static
+# solves -- both regenerable, both keyed by content hash
+api/.cache/
+api/live/.cache/
+
 # Generated instances and results
 data/instances/
 results/
