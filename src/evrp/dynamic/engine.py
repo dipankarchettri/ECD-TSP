@@ -7,15 +7,16 @@ At disruption_rate=0.0, this is exactly the dod=0 static-equivalence path:
 Simulator.run() has nothing to dispatch and returns immediately, matching
 run_ga byte-for-byte (.claude/rules/dynamic.md's degenerate-case gate).
 
-At disruption_rate>0.0, `reoptimise()` only handles NEW_REQUEST,
-CUSTOMER_CANCEL and STATION_OUTAGE under P0/P1 scope (single affected
-vehicle) -- see reoptimise.py's module docstring for what's deferred
-(P2-P4 multi-vehicle scope, VEHICLE_BREAKDOWN, TRAFFIC_SURGE). This
-engine only ever generates NEW_REQUEST events (`disruption_rate` is that
-event's hourly rate), released from a held-out subset of customers not
-given to the initial static solve -- docs/01 sec 1.2's "at t=0 only a
-subset C_0 subset of C is known" dynamic-instance model. Requesting any
-other event type currently requires calling `reoptimise` directly.
+At disruption_rate>0.0, `reoptimise()` handles NEW_REQUEST, CUSTOMER_CANCEL
+and STATION_OUTAGE under any scope (P0-P4) -- P2-P4's multi-vehicle scope
+is a decomposed rebalance-then-replan approximation, not a joint solve,
+see reoptimise.py's module docstring. VEHICLE_BREAKDOWN and TRAFFIC_SURGE
+are still not handled. This engine only ever generates NEW_REQUEST events
+(`disruption_rate` is that event's hourly rate), released from a held-out
+subset of customers not given to the initial static solve -- docs/01 sec
+1.2's "at t=0 only a subset C_0 subset of C is known" dynamic-instance
+model. Requesting other event types currently requires calling
+`reoptimise` directly.
 """
 
 from __future__ import annotations

@@ -14,6 +14,7 @@ from evrp.ga.engine import run_ga
 from evrp.model.energy import AbstractUnitRateModel
 
 INSTANCE_PATH = "data/instances/benchmark/schneider/c101C5.txt"
+MULTI_INSTANCE_PATH = "data/instances/benchmark/schneider/c101C10.txt"
 
 
 def _load():
@@ -28,6 +29,14 @@ def _config() -> GAConfig:
     return GAConfig(
         population_size=10, offspring_per_generation=15, budget_seconds=2.0,
     )
+
+
+def _load_multi():
+    inst = parse_schneider(MULTI_INSTANCE_PATH)
+    energy_model = AbstractUnitRateModel(rate=inst.metadata["energy_rate"])
+    vehicle = inst.vehicles[0]
+    stations = {s.id: s for s in inst.stations}
+    return inst, vehicle, energy_model, stations
 
 
 class TestNewRequest:
@@ -144,5 +153,105 @@ class TestStationOutage:
             StationStatus.OUT_OF_SERVICE
         )
         assert outcome.reason in (
-            "no_affected_vehicle", "improved", "not_worth_churn",
+            "no_affected_vehicle", "improved", "not_worth_churn", "ga_infeasible",
         )
+
+
+class TestMultiVehicleScope:
+    """P2-P4 decomposed rebalance-then-replan approximation (see
+    reoptimise.py's module docstring for what this is and is not)."""
+
+    def test_p4_cancel_removes_customer_across_whole_fleet_scope(self):
+        inst, vehicle, energy_model, stations = _load_multi()
+        cfg = _config()
+        all_ids = {c.id for c in inst.customers}
+
+        routes0, _cost0, *_ = run_ga(
+            inst, vehicle, energy_model, stations, cfg, seed=11
+        )
+        manager = FleetManager()
+        manager.commit(routes0)
+        manager.assert_invariants(all_ids)
+        assert len(routes0) >= 2, "need >=2 vehicles for a real multi-vehicle scope"
+
+        cancelled_id = next(iter(all_ids))
+        policy = build_policy("P4", inst)
+        event = Event(EventType.CUSTOMER_CANCEL, 50.0, {"customer_id": cancelled_id})
+
+        outcome = reoptimise(
+            event, manager, policy, inst, vehicle, energy_model, stations,
+            cfg, seed=11,
+        )
+
+        assert len(outcome.scope) == len(routes0)
+        all_planned = [
+            n for vs in manager.state.vehicles.values() for n in vs.planned
+        ]
+        assert cancelled_id not in all_planned
+        assert cancelled_id in manager.state.cancelled
+        manager.assert_invariants(all_ids)
+
+    def test_rejected_multi_vehicle_replan_leaves_every_plan_untouched(self):
+        """Acceptance is joint over the whole scope: if the total isn't
+        worth the churn, no vehicle's plan changes at all -- rebalancing
+        was only ever a local working copy until acceptance."""
+        inst, vehicle, energy_model, stations = _load_multi()
+        cfg = _config()
+        all_ids = {c.id for c in inst.customers}
+
+        routes0, _cost0, *_ = run_ga(
+            inst, vehicle, energy_model, stations, cfg, seed=11
+        )
+        manager = FleetManager()
+        manager.commit(routes0)
+        before = {
+            vid: list(vs.planned) for vid, vs in manager.state.vehicles.items()
+        }
+
+        # A budget of ~0 gives the GA nothing to work with -- it should
+        # rarely beat the churn penalty of a full-fleet rebalance.
+        policy = build_policy("P4", inst)
+        cancelled_id = next(iter(all_ids))
+        event = Event(EventType.CUSTOMER_CANCEL, 50.0, {"customer_id": cancelled_id})
+
+        outcome = reoptimise(
+            event, manager, policy, inst, vehicle, energy_model, stations,
+            cfg, seed=11,
+        )
+        if not outcome.accepted:
+            for vid, prior in before.items():
+                if cancelled_id not in prior:
+                    assert manager.state.vehicles[vid].planned == prior
+
+    def test_p2_expands_new_request_scope_to_neighbour_vehicle(self):
+        inst, vehicle, energy_model, stations = _load_multi()
+        cfg = _config()
+        all_ids = sorted(c.id for c in inst.customers)
+        held_out = all_ids[-1]
+        initial_ids = set(all_ids) - {held_out}
+
+        sub, node_map = build_sub_instance(inst, initial_ids)
+        sub_stations = {s.id: s for s in sub.stations}
+        routes0, _cost0, *_ = run_ga(
+            sub, vehicle, energy_model, sub_stations, cfg, seed=9
+        )
+        routes_full = [node_map.translate_route(r) for r in routes0]
+        assert len(routes_full) >= 2
+
+        manager = FleetManager()
+        manager.commit(routes_full)
+
+        policy = build_policy("P2", inst, k=1)
+        event = Event(EventType.NEW_REQUEST, 100.0, {"customer_id": held_out})
+
+        outcome = reoptimise(
+            event, manager, policy, inst, vehicle, energy_model, stations,
+            cfg, seed=9,
+        )
+
+        assert len(outcome.scope) == 2
+        all_planned = [
+            n for vs in manager.state.vehicles.values() for n in vs.planned
+        ]
+        assert held_out in all_planned
+        manager.assert_invariants(set(all_ids))

@@ -99,3 +99,24 @@ python scripts/run_dynamic.py  --config configs/experiment/<name>.yaml
   → every `prins_split` call site; add a regression test asserting the GA
   respects a cap set below the unconstrained optimum's vehicle count.
   Deliberately deferred — revisit when asked.
+
+## Resolved scope decisions (for the record)
+
+- **P2-P4 rolling-horizon scope is a decomposed approximation, not a joint
+  multi-vehicle solve.** docs/05 §5.5's pseudocode builds one `SubInstance`
+  spanning several vehicles, each with its own current position/SoC/time,
+  and solves it jointly — but `Split` only knows how to divide one giant
+  tour into interchangeable, identical-start segments; giving a segment a
+  vehicle identity with its own start conditions is a per-vehicle
+  heterogeneous-fleet extension, which is explicitly out of scope
+  (`docs/01` §1.3). Explicit user decision (2026-08-25): approximate
+  P2-P4 instead as (1) one greedy cheapest-insertion rebalance of the
+  scoped vehicles' pooled customers across those same vehicles, using real
+  distances only, then (2) an independent single-vehicle GA re-solve per
+  vehicle (the same P1 mechanism, budget split evenly across the scope),
+  then (3) one joint accept/reject test over the whole scope's total cost
+  and churn — a rejected replan leaves every vehicle's plan untouched.
+  Implemented in `src/evrp/dynamic/reoptimise.py::_reoptimise_multi`. This
+  is a real approximation: customers can only move vehicle-to-vehicle in
+  the initial rebalance, never mid-GA. State this limitation plainly in
+  the thesis rather than presenting P2-P4 results as a joint optimum.
