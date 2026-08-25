@@ -126,6 +126,37 @@ class TestCustomerCancel:
         assert cancelled_id in manager.state.cancelled
         manager.assert_invariants(all_ids)  # cancelled customer accounted for
 
+    def test_p1_actually_reoptimises_not_just_p0_direct_removal(self):
+        """Real bug, found via the live-dashboard session: computing scope
+        AFTER removing the cancelled customer made every policy's
+        affected-vehicle check see nobody holding it, so CUSTOMER_CANCEL
+        always fell back to a bare P0-style removal regardless of the
+        requested policy. P1 must reach the GA re-solve path (reason
+        "improved", "not_worth_churn", or "ga_infeasible" -- anything but
+        "p0_direct", which means the scope policy was never consulted)."""
+        inst, vehicle, energy_model, stations = _load()
+        cfg = _config()
+
+        routes0, _cost0, *_ = run_ga(
+            inst, vehicle, energy_model, stations, cfg, seed=3
+        )
+        manager = FleetManager()
+        manager.commit(routes0)
+
+        cancelled_id = next(
+            n for r in routes0 for n in r if 0 < n <= len(inst.customers)
+        )
+        policy = build_policy("P1", inst)
+        event = Event(EventType.CUSTOMER_CANCEL, 50.0, {"customer_id": cancelled_id})
+
+        outcome = reoptimise(
+            event, manager, policy, inst, vehicle, energy_model, stations,
+            cfg, seed=3,
+        )
+
+        assert outcome.reason != "p0_direct"
+        assert outcome.scope == (outcome.vehicle_id,)
+
 
 class TestStationOutage:
     def test_outage_marks_station_unavailable(self):

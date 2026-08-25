@@ -69,6 +69,18 @@ class FleetManager:
         if customer_id in self.state.pending_requests:
             self.state.pending_requests.remove(customer_id)
 
+    def find_vehicle_with_customer(self, customer_id: int) -> int | None:
+        """Peek (no mutation): which vehicle currently has `customer_id`
+        planned, or None. Used to resolve a CUSTOMER_CANCEL event's scope
+        *before* the customer is actually removed -- removing it first
+        would make every scope policy's `affected_vehicles` check see no
+        one holding that customer, collapsing every policy to P0 for this
+        event type (a real bug this method fixes)."""
+        for vid, vs in self.state.vehicles.items():
+            if customer_id in vs.planned:
+                return vid
+        return None
+
     def cancel_customer(self, customer_id: int) -> int | None:
         """Remove `customer_id` from whichever vehicle currently has it
         planned. Returns that vehicle's id, or None if it was not found in

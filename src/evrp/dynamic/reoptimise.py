@@ -75,11 +75,23 @@ class ReoptimiseOutcome:
 def _apply_event_to_state(
     event: Event, fleet: FleetManager, instance: Instance
 ) -> tuple[int | None, int | None]:
-    """Mutate `fleet`'s state for the event; return (vehicle_id, station_id)
-    -- station_id only set for STATION_OUTAGE (excluded from the sub-instance).
-    `vehicle_id` is the *initially* affected vehicle used to anchor scope
-    selection (docs/05 sec 5.4's `_base_scope`); P2-P4 may then expand the
-    scope to include others.
+    """Mutate or peek `fleet`'s state for the event; return
+    (vehicle_id, station_id) -- station_id only set for STATION_OUTAGE
+    (excluded from the sub-instance). `vehicle_id` is the *initially*
+    affected vehicle used to anchor scope selection (docs/05 sec 5.4's
+    `_base_scope`); P2-P4 may then expand the scope to include others.
+
+    CUSTOMER_CANCEL is a peek, not a mutation, here: actually removing the
+    customer happens in `reoptimise()` only after `policy.scope()` has run
+    -- every scope policy other than P4 determines "affected" by checking
+    which vehicle currently has the customer planned
+    (`policies.affected_vehicles`), so removing it first would make every
+    policy see nobody holding it and silently collapse to a P0-style
+    direct removal regardless of the requested policy (a real bug this
+    ordering fixes -- found running the live-dashboard session, confirmed
+    by inspecting `reoptimise_outcome` messages: CUSTOMER_CANCEL events
+    always reported `reason="p0_direct"` under P1, even though P1 should
+    attempt a real single-vehicle re-solve).
     """
     if event.type == EventType.NEW_REQUEST:
         customer_id = event.payload["customer_id"]
@@ -94,7 +106,7 @@ def _apply_event_to_state(
 
     if event.type == EventType.CUSTOMER_CANCEL:
         customer_id = event.payload["customer_id"]
-        vid = fleet.cancel_customer(customer_id)
+        vid = fleet.find_vehicle_with_customer(customer_id)
         return vid, None
 
     if event.type == EventType.STATION_OUTAGE:
@@ -334,6 +346,12 @@ def reoptimise(
         )
 
     scope = policy.scope(event, fleet.snapshot())
+
+    if event.type == EventType.CUSTOMER_CANCEL:
+        # Only now, after scope is resolved against the pre-removal state
+        # (see _apply_event_to_state's docstring): actually remove it.
+        fleet.cancel_customer(event.payload["customer_id"])
+
     if not scope:
         return ReoptimiseOutcome(
             event=event, vehicle_id=vehicle_id, accepted=True,
