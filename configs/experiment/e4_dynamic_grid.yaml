@@ -1,0 +1,53 @@
+# E4 -- RQ2: re-optimisation scope x disruption intensity (docs/08 sec E4,
+# docs/07 sec 7.3 week 12).
+#
+# Full spec: 5 policies x 3 intensities x 4 degree-of-dynamism levels x 30
+# seeds = 1800 runs, ~300 core-hours -- not feasible in one session, the
+# same situation E1/E3/the MILP baseline faced. Scoped down, stated as such
+# (see thesis/chapters/09_results.tex's precedent for how E1/E3 report a
+# reduced grid honestly):
+#   - 2 intensities (Medium, High) instead of 3 -- Low trivially favours
+#     P0/P1 and isn't the interesting contrast.
+#   - 1 degree-of-dynamism level (0.15) instead of 4 -- dod=0 is already
+#     validated separately (Week 10 gate); this grid is about scope policy
+#     under a fixed, nonzero dynamism level, not sweeping dynamism itself.
+#   - 10 seeds instead of 30 -- same reduction E1's validation used.
+# 5 x 2 x 1 x 10 = 100 runs.
+#
+# ConstantRateModel, not PhysicsModel: decouples RQ2 (scope policy) from
+# RQ3 (energy model, already answered separately) and keeps per-event GA
+# cost down.
+#
+# Rates are per hour, over the whole fleet (docs/05 sec 5.2's table for
+# new_request/station_outage; docs/05 has no calibration guidance for
+# customer_cancel, so its rate here is a reasonable choice scaled similarly
+# to station_outage's rarity, not a literature figure).
+
+instance_path: data/instances/bengaluru_n100_seed42.json
+energy_model: constant_rate
+constant_rate_kwh_per_km: 0.15
+
+static_budget_seconds: 30.0
+held_out_fraction: 0.15
+
+policies: [P0, P1, P2, P3, P4]
+
+intensities:
+  medium:
+    new_request_rate: 2.0
+    customer_cancel_rate: 0.3
+    station_outage_rate: 0.2
+  high:
+    new_request_rate: 5.0
+    customer_cancel_rate: 0.6
+    station_outage_rate: 0.5
+
+seeds: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+
+ga:
+  population_size: 25
+  offspring_per_generation: 40
+  use_local_search: true
+  p_ls: 0.20
+
+output_path: results/e4_dynamic_grid.parquet

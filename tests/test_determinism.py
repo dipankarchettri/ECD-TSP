@@ -79,6 +79,24 @@ class TestDoD0StaticEquivalence:
         visited = [n for route in routes for n in route if n in customer_ids]
         assert sorted(visited) == sorted(customer_ids)
 
+    def test_all_three_wired_disruption_types_run_and_conserve(self):
+        """NEW_REQUEST + CUSTOMER_CANCEL + STATION_OUTAGE together (E4's
+        full disruption mix, not just NEW_REQUEST alone)."""
+        inst, vehicle, energy_model, stations = _load()
+        cfg = _config()
+
+        routes, _cost, _gens, _evals, diagnostics = run_dynamic(
+            inst, vehicle, energy_model, stations, cfg, seed=7,
+            disruption_rate=50.0, customer_cancel_rate=50.0,
+            station_outage_rate=20.0,
+        )
+
+        customer_ids = {c.id for c in inst.customers}
+        cancelled = set(diagnostics["cancelled_customer_ids"])
+        visited = {n for route in routes for n in route if n in customer_ids}
+        assert visited | cancelled == customer_ids
+        assert visited & cancelled == set()
+
     def test_nonzero_disruption_rate_runs_and_preserves_conservation(self):
         """NEW_REQUEST rolling-horizon repair (Week 11, P1 scope) -- see
         evrp.dynamic.reoptimise's module docstring for what's covered."""

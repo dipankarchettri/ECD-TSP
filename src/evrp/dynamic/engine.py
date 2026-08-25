@@ -11,12 +11,21 @@ At disruption_rate>0.0, `reoptimise()` handles NEW_REQUEST, CUSTOMER_CANCEL
 and STATION_OUTAGE under any scope (P0-P4) -- P2-P4's multi-vehicle scope
 is a decomposed rebalance-then-replan approximation, not a joint solve,
 see reoptimise.py's module docstring. VEHICLE_BREAKDOWN and TRAFFIC_SURGE
-are still not handled. This engine only ever generates NEW_REQUEST events
-(`disruption_rate` is that event's hourly rate), released from a held-out
-subset of customers not given to the initial static solve -- docs/01 sec
-1.2's "at t=0 only a subset C_0 subset of C is known" dynamic-instance
-model. Requesting other event types currently requires calling
-`reoptimise` directly.
+are still not handled.
+
+This engine generates three event types, each with its own hourly rate:
+NEW_REQUEST is released from a held-out subset of customers not given to
+the initial static solve (docs/01 sec 1.2's "at t=0 only a subset C_0
+subset of C is known" dynamic-instance model); CUSTOMER_CANCEL draws
+from the customers *given* to the initial static solve (a customer must
+be assigned somewhere before it can be cancelled) -- both pools are
+fixed at generation time and drawn from without replacement, so a
+NEW_REQUEST customer released mid-horizon is never itself a later
+CUSTOMER_CANCEL target, a documented simplification, not an oversight;
+STATION_OUTAGE needs no resolution step, its payload (station index,
+outage duration) is already complete from `generate_disruption_stream`.
+Requesting VEHICLE_BREAKDOWN or TRAFFIC_SURGE currently requires calling
+`reoptimise` directly (and will raise `NotImplementedError` there).
 """
 
 from __future__ import annotations
@@ -49,13 +58,21 @@ def run_dynamic(
     disruption_rate: float = 0.0,
     policy_name: str = "P1",
     held_out_fraction: float = 0.1,
+    customer_cancel_rate: float = 0.0,
+    station_outage_rate: float = 0.0,
 ) -> tuple[list[list[int]], float, int, int, dict]:
     """Run the dynamic engine. Returns the same tuple shape as run_ga.
 
-    At disruption_rate=0.0 this must reproduce run_ga's result exactly
+    At disruption_rate=0.0 and customer_cancel_rate=0.0 and
+    station_outage_rate=0.0, this must reproduce run_ga's result exactly
     (the dod=0 validation invariant, .claude/rules/dynamic.md).
     """
-    if disruption_rate == 0.0:
+    no_disruption = (
+        disruption_rate == 0.0
+        and customer_cancel_rate == 0.0
+        and station_outage_rate == 0.0
+    )
+    if no_disruption:
         routes, cost, generations, evaluations, diagnostics = run_ga(
             instance, vehicle, energy_model, stations, config, seed=seed
         )
@@ -89,22 +106,36 @@ def run_dynamic(
     manager.commit(routes_full)
     manager.assert_invariants(set(initial_ids))
 
-    rates = DisruptionRates(new_request=disruption_rate)
+    rates = DisruptionRates(
+        new_request=disruption_rate,
+        customer_cancel=customer_cancel_rate,
+        station_outage=station_outage_rate,
+    )
     horizon_s = instance.metadata.get("horizon_s", 36000.0)
     events = generate_disruption_stream(
         rates, horizon_s=horizon_s, rng=make_rng(seed, "dynamic:events"),
-        n_vehicles=len(routes_full),
+        n_vehicles=len(routes_full), n_stations=len(instance.stations),
     )
 
     held_out_order = list(held_out)
     make_rng(seed, "dynamic:assign").shuffle(held_out_order)
-    pool = iter(held_out_order)
+    request_pool = iter(held_out_order)
+
+    cancellable_order = list(initial_ids)
+    make_rng(seed, "dynamic:cancel").shuffle(cancellable_order)
+    cancel_pool = iter(cancellable_order)
+
     resolved_events: list[Event] = []
     for e in events:
         if e.type == EventType.NEW_REQUEST:
-            cid = next(pool, None)
+            cid = next(request_pool, None)
             if cid is None:
                 continue  # more NEW_REQUEST events than held-out customers
+            e = Event(e.type, e.time, {"customer_id": cid})
+        elif e.type == EventType.CUSTOMER_CANCEL:
+            cid = next(cancel_pool, None)
+            if cid is None:
+                continue  # more CUSTOMER_CANCEL events than cancellable customers
             e = Event(e.type, e.time, {"customer_id": cid})
         resolved_events.append(e)
 
@@ -131,5 +162,6 @@ def run_dynamic(
     diagnostics = dict(diagnostics)
     diagnostics["reoptimise_outcomes"] = sim.outcomes
     diagnostics["held_out_customer_ids"] = sorted(held_out)
+    diagnostics["cancelled_customer_ids"] = sorted(manager.state.cancelled)
 
     return final_routes, final_cost, generations, evaluations, diagnostics
