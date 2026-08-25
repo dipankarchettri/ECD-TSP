@@ -19,6 +19,9 @@ CLAUDE.local.md
 # Raw data is immutable and date-stamped — never in git
 data/raw/
 
+# Regenerable distance/duration matrix cache, keyed by instance hash
+data/cache/
+
 # Generated instances and results
 data/instances/
 results/
