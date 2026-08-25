@@ -97,6 +97,36 @@ class TestDoD0StaticEquivalence:
         assert visited | cancelled == customer_ids
         assert visited & cancelled == set()
 
+    def test_held_out_customer_never_released_is_tracked_not_lost(self):
+        """Real bug found running the E4 grid: a held-out customer with no
+        NEW_REQUEST event ever assigned to it (rate too low, or a seed
+        whose Poisson draw under-produces events relative to
+        held_out_fraction) vanished from every accounting set --
+        assert_invariants raised "customers missing from every vehicle".
+        Fixed by seeding pending_requests with the whole held-out set up
+        front. disruption_rate=0.0 here (zero NEW_REQUEST events ever
+        generated) with a nonzero customer_cancel_rate to still enter the
+        dynamic code path -- guarantees every held-out customer stays
+        unreleased for the whole run."""
+        inst, vehicle, energy_model, stations = _load()
+        cfg = _config()
+
+        routes, _cost, _gens, _evals, diagnostics = run_dynamic(
+            inst, vehicle, energy_model, stations, cfg, seed=5,
+            disruption_rate=0.0, customer_cancel_rate=5.0,
+            held_out_fraction=0.4,
+        )
+
+        held_out = set(diagnostics["held_out_customer_ids"])
+        unreleased = set(diagnostics["unreleased_customer_ids"])
+        assert held_out
+        assert unreleased == held_out
+
+        customer_ids = {c.id for c in inst.customers}
+        cancelled = set(diagnostics["cancelled_customer_ids"])
+        visited = {n for route in routes for n in route if n in customer_ids}
+        assert visited | cancelled | unreleased == customer_ids
+
     def test_nonzero_disruption_rate_runs_and_preserves_conservation(self):
         """NEW_REQUEST rolling-horizon repair (Week 11, P1 scope) -- see
         evrp.dynamic.reoptimise's module docstring for what's covered."""

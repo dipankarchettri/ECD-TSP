@@ -104,7 +104,16 @@ def run_dynamic(
 
     manager = FleetManager()
     manager.commit(routes_full)
-    manager.assert_invariants(set(initial_ids))
+    # Held-out customers are not yet in any vehicle's plan and have no
+    # NEW_REQUEST event guaranteed to release them (the Poisson stream may
+    # produce fewer NEW_REQUEST events than there are held-out customers,
+    # or none at all) -- track them as pending from the start so a customer
+    # released late, or never, is still accounted for by invariant 2
+    # rather than silently vanishing (a real bug, found running the E4
+    # grid: `assert_invariants` raised "customers missing from every
+    # vehicle" whenever a seed's event stream under-produced NEW_REQUESTs).
+    manager.state.pending_requests.extend(sorted(held_out))
+    manager.assert_invariants(set(initial_ids) | held_out)
 
     rates = DisruptionRates(
         new_request=disruption_rate,
@@ -163,5 +172,6 @@ def run_dynamic(
     diagnostics["reoptimise_outcomes"] = sim.outcomes
     diagnostics["held_out_customer_ids"] = sorted(held_out)
     diagnostics["cancelled_customer_ids"] = sorted(manager.state.cancelled)
+    diagnostics["unreleased_customer_ids"] = sorted(manager.state.pending_requests)
 
     return final_routes, final_cost, generations, evaluations, diagnostics

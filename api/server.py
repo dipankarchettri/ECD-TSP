@@ -476,7 +476,7 @@ def route_geometry(coords: str) -> Any:
     Proxies to the local OSRM instance — no solver code involved.
     Results are cached on disk so repeated polls do not burn API quota.
     """
-    import urllib.request
+    from api.osrm import OSRMError, fetch_route_geometry
 
     pairs = []
     for seg in coords.split(";"):
@@ -485,45 +485,9 @@ def route_geometry(coords: str) -> Any:
             continue
         lon, lat = float(parts[0]), float(parts[1])
         pairs.append((lon, lat))
-    if len(pairs) < 2:
-        raise HTTPException(status_code=400, detail="need at least 2 coordinates")
 
-    # Round to 5 decimal places (~1m) so near-duplicates share a cache entry
-    key = ";".join(f"{lon:.5f},{lat:.5f}" for lon, lat in pairs)
-    import hashlib
-    cache_path = (
-        Path(__file__).resolve().parent
-        / ".cache"
-        / "osrm"
-        / f"{hashlib.sha256(key.encode()).hexdigest()[:16]}.json"
-    )
-    cache_path.parent.mkdir(parents=True, exist_ok=True)
-
-    if cache_path.exists():
-        try:
-            cached = json.loads(cache_path.read_text())
-            return cached
-        except Exception:
-            cache_path.unlink(missing_ok=True)
-
-    url = f"http://127.0.0.1:5000/route/v1/driving/{';'.join(f'{lon},{lat}' for lon, lat in pairs)}?overview=full&geometries=geojson"
     try:
-        with urllib.request.urlopen(url, timeout=10) as resp:
-            data = json.loads(resp.read().decode())
-    except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"OSRM request failed: {exc}") from exc
-
-    routes = data.get("routes", [])
-    if not routes:
-        raise HTTPException(status_code=502, detail="OSRM returned no routes")
-
-    payload = {
-        "coordinates": routes[0]["geometry"]["coordinates"],
-        "distance_m": routes[0].get("distance"),
-        "duration_s": routes[0].get("duration"),
-    }
-    try:
-        cache_path.write_text(json.dumps(payload))
-    except Exception:
-        pass
+        payload = fetch_route_geometry(pairs)
+    except OSRMError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
     return payload
