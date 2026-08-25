@@ -37,3 +37,8 @@ src/data/
 frontend/node_modules/
 frontend/dist/
 frontend/.vite/
+
+# Thesis writeup: its own self-contained LaTeX toolchain (tectonic binary,
+# package cache) and build output -- not source code, not part of the
+# reproducible research pipeline, not to be reviewed as a diff.
+thesis/
