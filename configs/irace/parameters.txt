@@ -1,0 +1,15 @@
+# irace parameter space for the memetic GA (docs/08 sec E1).
+# Held out from configs/experiment/e2_static_pilot.yaml's frozen values.
+# name          switch                       type  range/values
+
+population_size          "--population_size "          i  (10, 50)
+offspring_per_generation "--offspring_per_generation " i  (20, 100)
+p_mutation                "--p_mutation "               r  (0.05, 0.30)
+crossover_rate            "--crossover_rate "           r  (0.60, 0.95)
+p_ls                      "--p_ls "                     r  (0.05, 1.00)
+n_elite                   "--n_elite "                  i  (2, 15)
+n_close                   "--n_close "                  i  (3, 10)
+use_biased_fitness        "--use_biased_fitness "       c  ("true", "false")
+use_subpops_and_adaptive  "--use_subpops_and_adaptive " c  ("true", "false")
+target_feasible_frac      "--target_feasible_frac "     r  (0.10, 0.50)  | use_subpops_and_adaptive == "true"
+penalty_adapt_interval    "--penalty_adapt_interval "   i  (5, 50)       | use_subpops_and_adaptive == "true"

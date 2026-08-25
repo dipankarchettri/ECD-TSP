@@ -689,10 +689,22 @@ def solve_milp_exact(
     )
     solve_time = time.time() - t0
 
-    if res.success:
-        status = (
-            "optimal" if res.mip_gap is None or res.mip_gap < 1e-9 else "best_solution"
-        )
+    if res.x is not None:
+        # HiGHS can (and, on Schneider C10/C15-scale instances, often does)
+        # find a feasible incumbent before a time limit is reached without
+        # scipy's `res.success` ever going True -- `res.success` only means
+        # "optimality proven". Discarding `res.x` whenever `success` is
+        # False throws away a real, usable best-found solution and reports
+        # a false "infeasible" (gap=1.0, routes=[]) for instances that are
+        # actually solved, just not proven optimal within the time budget.
+        if res.success:
+            status = (
+                "optimal"
+                if res.mip_gap is None or res.mip_gap < 1e-9
+                else "best_solution"
+            )
+        else:
+            status = "time_limit_incumbent"
         gap = float(res.mip_gap) if res.mip_gap is not None else 0.0
         x_vals = res.x[:n_arcs]
         raw_routes = _decode_routes(x_vals, n, n_cust)
@@ -706,7 +718,10 @@ def solve_milp_exact(
         ]
         lateness_total = float(res.x[lat_off:lat_off + n].sum())
         soc_shortfall_total = float(res.x[zet_off:zet_off + n].sum())
+        cost_out = float(res.fun)
     else:
+        # Genuinely no incumbent found within the time budget (or truly
+        # infeasible) -- res.x is None, nothing to extract.
         routes = []
         status = (
             "infeasible" if "infeasible" in str(res.message).lower() else "time_limit"
@@ -714,6 +729,7 @@ def solve_milp_exact(
         gap = 1.0
         lateness_total = 0.0
         soc_shortfall_total = 0.0
+        cost_out = float("inf")
 
     diag = MILPDiagnostics(
         solver_status=status,
@@ -726,7 +742,7 @@ def solve_milp_exact(
         soc_shortfall_total=soc_shortfall_total,
     )
 
-    return routes, float(res.fun) if res.success else float("inf"), diag
+    return routes, cost_out, diag
 
 
 def _decode_routes(

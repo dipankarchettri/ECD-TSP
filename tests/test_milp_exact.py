@@ -349,3 +349,34 @@ class TestStationDuplication:
                 charge_policy="full",
             )
             assert result.feasible, f"MILP route {route} is not T0-feasible"
+
+
+class TestTimeLimitIncumbent:
+    """Week 7 gate (docs/07 sec 7.3): extending MILP validation past
+    5-customer instances. c101C10 (10 customers) does not solve to proven
+    optimality within a practical time budget -- but HiGHS finds a real
+    feasible incumbent before timing out, which `res.success=False`
+    (scipy's flag for "optimality not proven") previously caused this
+    function to discard entirely, reporting a false gap=1.0/routes=[]
+    "infeasible" for an instance that is not actually infeasible, just not
+    provably optimal in the time given.
+    """
+
+    def test_time_limited_c10_returns_a_real_incumbent_not_a_false_infeasible(self):
+        inst = parse_schneider(
+            project_root() / "data/instances/benchmark/schneider/c101C10.txt"
+        )
+        energy_model = AbstractUnitRateModel(rate=inst.metadata["energy_rate"])
+        vehicle = inst.vehicles[0]
+
+        routes, cost, diag = solve_milp_exact(
+            inst, energy_model, vehicle, time_limit_s=30.0
+        )
+
+        assert diag.solver_status == "time_limit_incumbent"
+        assert routes, "a real incumbent must produce non-empty routes"
+        assert cost < float("inf")
+        assert 0.0 < diag.gap < 1.0, (
+            "gap should reflect HiGHS's actual remaining MIP gap, "
+            "not the old hardcoded 1.0"
+        )

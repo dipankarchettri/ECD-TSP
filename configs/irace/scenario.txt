@@ -1,0 +1,7 @@
+trainInstancesFile = "instances-train.txt"
+parameterFile = "parameters.txt"
+targetRunner = "../../scripts/target-runner"
+maxExperiments = 300
+parallel = 8
+seed = 1234
+logFile = "/home/sietllm/Desktop/projxdip/ECD-TSP/results/irace/irace.Rdata"
