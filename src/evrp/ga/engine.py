@@ -300,7 +300,12 @@ def run_ga(
             parent_b = pop.tournament_select_mixed(tourn_k, rng_b)
 
             rng_cross = _rng(seed, "crossover", generation * lam + offspring_idx)
-            if rng_cross.random() < p_cross:
+            # A 1-customer chromosome has no crossover to do (order_crossover
+            # asserts >=2 genes) -- a real, reachable case once a scoped
+            # re-optimisation (evrp.dynamic.reoptimise) can leave a vehicle
+            # with a single remaining customer, not just a Solomon/Schneider
+            # instance-size assumption.
+            if n_customers >= 2 and rng_cross.random() < p_cross:
                 child = order_crossover(
                     parent_a.chromosome, parent_b.chromosome, rng_cross
                 )

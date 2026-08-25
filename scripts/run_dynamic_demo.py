@@ -15,6 +15,7 @@ instance.
 
 from __future__ import annotations
 
+import sys
 import time
 
 from evrp.config import GAConfig
@@ -41,6 +42,8 @@ def _config() -> GAConfig:
 
 
 def main():
+    policy_name = sys.argv[1] if len(sys.argv) > 1 else "P1"
+
     inst = Instance.from_json(INSTANCE_PATH)
     vehicle = inst.vehicles[0]
     stations = {s.id: s for s in inst.stations}
@@ -54,13 +57,13 @@ def main():
     print(
         f"Holding out 10% of customers from the initial static solve, "
         f"releasing them as NEW_REQUEST events at {NEW_REQUEST_RATE_PER_HOUR}/h "
-        f"(policy=P1, seed={SEED})\n"
+        f"(policy={policy_name}, seed={SEED})\n"
     )
 
     t0 = time.perf_counter()
     routes, cost, _gens, _evals, diagnostics = run_dynamic(
         inst, vehicle, energy_model, stations, cfg, seed=SEED,
-        disruption_rate=NEW_REQUEST_RATE_PER_HOUR, policy_name="P1",
+        disruption_rate=NEW_REQUEST_RATE_PER_HOUR, policy_name=policy_name,
         held_out_fraction=0.1,
     )
     wall_total = time.perf_counter() - t0
@@ -84,10 +87,11 @@ def main():
         cost_str = ""
         if o.old_cost is not None and o.new_cost is not None:
             cost_str = f" old={o.old_cost:.1f} new={o.new_cost:.1f}"
+        scope_str = f" scope={list(o.scope)}" if len(o.scope) > 1 else ""
         print(
             f"  t={o.event.time/3600:.2f}h {o.event.type:16s} "
             f"vehicle={o.vehicle_id} [{status:6s}] reason={o.reason:16s} "
-            f"wall={o.wall_s:.3f}s{cost_str}{churn_str}"
+            f"wall={o.wall_s:.3f}s{cost_str}{churn_str}{scope_str}"
         )
 
     print(f"\nAccepted (GA-improved) re-optimisations: {accepted}/{len(outcomes)}")

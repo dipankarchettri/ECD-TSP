@@ -247,6 +247,29 @@ class TestEngine:
         # 10% tolerance
         assert wall <= 3.0 * 1.1, f"Wall {wall:.2f}s exceeded budget 3.0s by >10%"
 
+    def test_single_customer_instance_does_not_crash_crossover(self):
+        """order_crossover asserts >=2 genes; a real re-optimisation scope
+        can leave exactly 1 customer (evrp.dynamic.reoptimise's decomposed
+        P2-P4 rebalance), so run_ga must not attempt crossover in that case."""
+        inst = _small_instance()
+        one_customer = Instance(
+            metadata=inst.metadata,
+            depot=inst.depot,
+            customers=(inst.customers[0],),
+            stations=(),
+            vehicles=inst.vehicles,
+            distance_m=inst.distance_m[:2, :2],
+            duration_s=inst.duration_s[:2, :2],
+            elevation_m=inst.elevation_m[:2] if inst.elevation_m is not None else None,
+            elevation_delta_m=None,
+            temperature_c=None,
+        )
+        config = _ga_config(budget=1.0)
+        routes, cost, *_ = run_ga(
+            one_customer, one_customer.vehicles[0], None, {}, config, seed=1
+        )
+        assert routes == [[0, 1, 0]]
+
     def test_eval_per_sec(self):
         inst = _small_instance()
         config = GAConfig(
