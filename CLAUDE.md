@@ -79,6 +79,18 @@ python scripts/run_dynamic.py  --config configs/experiment/<name>.yaml
 - Big-M values must be tightened per-arc. `M = 1e6` will stop the MILP ever closing.
 - Comparing a physics energy model against an uncalibrated constant-rate model measures
   calibration error, not model fidelity. Calibrate first.
+- `power_kw` turns kWh into *hours*; `duration_s` on real instances is seconds. Every
+  charging-time site multiplies by `Instance.time_units_per_hour` (metadata key, 3600
+  on Bengaluru instances, default 1.0 = the dimensionless benchmark convention). Before
+  2026-09-25 real instances charged in ~1/3600 of the true time — results on Bengaluru
+  instances from before then assumed near-instant charging.
+- Dynamic runs must advance the fleet (`evrp.dynamic.rolling.advance_fleet`) before each
+  re-plan. Before 2026-09-25 nothing did, so every re-plan (live dashboard *and*
+  `run_dynamic` / E4) restarted each vehicle's whole route from the depot at t=0,
+  already-served customers included. Dynamic results from before then are invalid.
+- The Bengaluru instance never charges at 25 kWh (routes are payload-capped at ~50 km).
+  `bengaluru_n100_seed42_cap5` (5 kWh, `scripts/make_battery_variant.py`) is the demo
+  instance that exercises charging.
 
 ## Deferred feature ideas (not started, not scheduled)
 
@@ -98,7 +110,11 @@ python scripts/run_dynamic.py  --config configs/experiment/<name>.yaml
   individual outright; thread `max_vehicles` through `GAConfig` → `engine.py`
   → every `prins_split` call site; add a regression test asserting the GA
   respects a cap set below the unconstrained optimum's vehicle count.
-  Deliberately deferred — revisit when asked.
+  Deliberately deferred — revisit when asked. Note (2026-09-25): on
+  `bengaluru_n100_seed42` the fleet is bound by **payload**, not by this
+  missing cap: 7,982 kg of demand on 600 kg single-trip vans needs ≥14
+  vans, so a cap at the instance's 5 vehicles just leaves ~65 customers
+  unserved. A cap will not by itself make vans charge there.
 
 ## Resolved scope decisions (for the record)
 

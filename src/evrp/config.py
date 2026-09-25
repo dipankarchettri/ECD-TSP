@@ -106,6 +106,9 @@ class GAConfig(BaseModel):
 
 class SimulatorConfig(BaseModel):
     horizon_s: float
+    # docs/05 sec 5.4 knob 1: stops reached within this long of an event are
+    # frozen, on top of the current leg (always frozen).
+    commit_horizon_s: float = 900.0
     new_request_rate: float
     breakdown_rate: float
     station_outage_rate: float

@@ -104,6 +104,19 @@ class Instance:
     temperature_c: np.ndarray | None
     temperature_start_hour: int | None = None
 
+    @property
+    def time_units_per_hour(self) -> float:
+        """How many `duration_s` units make one hour.
+
+        Station `power_kw` turns kWh into *hours*; every charging-time site
+        multiplies by this to get a dwell in the same unit as the duration
+        matrix. Real (SI) instances declare 3600.0 in their metadata. The
+        default 1.0 is the benchmark convention: Schneider's refuelling rate
+        is already expressed in its own dimensionless time units (m7.md's
+        sixth finding), so benchmark results are unchanged by this factor.
+        """
+        return float(self.metadata.get("time_units_per_hour", 1.0))
+
     def __post_init__(self):
         n = 1 + len(self.customers) + len(self.stations)
         assert self.distance_m.shape == (n, n), (

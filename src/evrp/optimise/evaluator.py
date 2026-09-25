@@ -78,6 +78,12 @@ class EvaluationResult:
     soc_arrival: list[float]
     violations: dict[str, float]
     charge_kwh: dict[int, float]
+    # Per-position schedule of the earliest-feasible walk: arrival at, and
+    # departure from, route_nodes[pos]. Position 0 arrives and departs at
+    # the route's start time. Used by the rolling horizon to decide which
+    # nodes are executed by a given clock time (evrp.dynamic.rolling).
+    arrival_s: list[float] = field(default_factory=list)
+    departure_s: list[float] = field(default_factory=list)
 
 
 def energy_to_next_charge_stop(
@@ -140,6 +146,8 @@ def evaluate_route(
     stations: dict[int, Station],
     charge_policy: str = "greedy",
     charge_weights: CostWeights | None = None,
+    start_time_s: float | None = None,
+    start_soc_kwh: float | None = None,
 ) -> EvaluationResult:
     """Walk a route, tracking SoC, payload, time, and capacity.
 
@@ -157,6 +165,11 @@ def evaluate_route(
     vehicle : vehicle specification
     stations : dict of station ID -> Station
     charge_policy : "greedy" (charge only what's needed) or "full" (charge to capacity)
+    start_time_s, start_soc_kwh : where a mid-route walk starts. By
+        default a route leaves route_nodes[0] (the depot) when the depot
+        opens, with soc_init. A rolling-horizon re-plan instead starts at
+        the vehicle's last frozen node, at its departure time and state of
+        charge (docs/05 sec 5.5 start_time / start_soc).
     charge_weights : priced as kwh * (station.price + charge_weights.degradation),
         matching solve_charging_lp's identical formula. Populates
         cost.battery (docs/09_ga_code_audit.md previously flagged this
@@ -171,7 +184,9 @@ def evaluate_route(
     )
 
     if energy_model is None:
-        return _evaluate_no_energy(route_nodes, instance, vehicle, stations)
+        return _evaluate_no_energy(
+            route_nodes, instance, vehicle, stations, start_time_s=start_time_s,
+        )
 
     if instance.elevation_m is None and isinstance(energy_model, PhysicsModel):
         raise ValueError(
@@ -179,7 +194,10 @@ def evaluate_route(
             "Use ConstantRateModel or load an instance with terrain."
         )
 
-    soc_kwh = vehicle.soc_init_frac * vehicle.capacity_kwh
+    soc_kwh = (
+        start_soc_kwh if start_soc_kwh is not None
+        else vehicle.soc_init_frac * vehicle.capacity_kwh
+    )
     soc_min_kwh = vehicle.soc_min_frac * vehicle.capacity_kwh
     soc_max_kwh = vehicle.soc_max_frac * vehicle.capacity_kwh
     payload_kg = 0.0
@@ -201,9 +219,11 @@ def evaluate_route(
     # customer's window had already forced a wait -- verified wrong against
     # a hand-computed schedule on a real instance, where it reported 190s
     # less than the provably minimal feasible completion time.)
-    depart = instance.depot.tw_start_s
+    depart = start_time_s if start_time_s is not None else instance.depot.tw_start_s
     route_time = depart
     TW = 0.0  # accumulated lateness (arrival past a node's tw_end)
+    arrivals: list[float] = []
+    departures: list[float] = []
 
     capacity_excess = 0.0
     soc_shortfall = 0.0
@@ -218,6 +238,8 @@ def evaluate_route(
 
         if pos == 0:
             soc_arrival.append(soc_kwh)
+            arrivals.append(depart)
+            departures.append(depart)
             continue
 
         prev = route_nodes[pos - 1]
@@ -257,11 +279,13 @@ def evaluate_route(
         # ---- Time window propagation: earliest-feasible schedule ----
         arrival = depart + arc_dur
 
+        arrivals.append(arrival)
         if curr == 0:
             # Return to depot: no service, just check lateness against close.
             TW += max(0.0, arrival - instance.depot.tw_end_s)
             route_time = arrival
             soc_arrival.append(soc_kwh)
+            departures.append(arrival)
             continue
 
         if curr in stations:
@@ -281,7 +305,7 @@ def evaluate_route(
 
             if charge > 0:
                 soc_kwh += charge
-                refuel_time = charge / sta.power_kw
+                refuel_time = charge / sta.power_kw * instance.time_units_per_hour
                 charge_kwh[pos] = charge
                 charge_cost += charge * (sta.price + weights.degradation)
                 depart = start + refuel_time
@@ -300,6 +324,7 @@ def evaluate_route(
                 capacity_excess += payload_kg - vehicle.payload_max_kg
 
         soc_arrival.append(soc_kwh)
+        departures.append(depart)
 
     cost = CostBreakdown(
         distance=total_distance,
@@ -322,6 +347,8 @@ def evaluate_route(
             "soc": soc_shortfall,
         },
         charge_kwh=charge_kwh,
+        arrival_s=arrivals,
+        departure_s=departures,
     )
 
 
@@ -335,6 +362,7 @@ def _evaluate_no_energy(
     instance: Instance,
     vehicle: Vehicle,
     stations: dict[int, Station],
+    start_time_s: float | None = None,
 ) -> EvaluationResult:
     """Evaluate a route skipping all energy/SoC accounting.
 
@@ -347,7 +375,7 @@ def _evaluate_no_energy(
 
     total_distance = 0.0
     total_energy = 0.0  # zero — no energy model
-    D = instance.depot.tw_start_s
+    D = start_time_s if start_time_s is not None else instance.depot.tw_start_s
     TW = 0.0
     E = instance.depot.tw_start_s
     L = instance.depot.tw_end_s
@@ -357,17 +385,34 @@ def _evaluate_no_energy(
     soc_arrival: list[float] = []
     charge_kwh: dict[int, float] = {}
     n = len(route_nodes)
+    # Plain earliest-feasible schedule for EvaluationResult.arrival_s /
+    # departure_s, kept separate from the verifier-style D/E/L accounting
+    # above, which only yields the route total.
+    clock = D
+    arrivals: list[float] = []
+    departures: list[float] = []
 
     for pos in range(n):
         curr = route_nodes[pos]
 
         if pos == 0:
             soc_arrival.append(vehicle.soc_init_frac * vehicle.capacity_kwh)
+            arrivals.append(clock)
+            departures.append(clock)
             continue
 
         prev = route_nodes[pos - 1]
         arc_dur = float(dur[prev, curr])
         arc_dist = float(dist[prev, curr])
+
+        clock += arc_dur
+        arrivals.append(clock)
+        if curr in stations:
+            clock = max(clock, stations[curr].tw_start_s)
+        elif curr != 0:
+            customer_ = instance.customers_by_id(curr)
+            clock = max(clock, customer_.tw_start) + customer_.service_time_s
+        departures.append(clock)
 
         total_distance += arc_dist
 
@@ -426,6 +471,8 @@ def _evaluate_no_energy(
             "soc": 0.0,
         },
         charge_kwh=charge_kwh,
+        arrival_s=arrivals,
+        departure_s=departures,
     )
 
 
@@ -441,6 +488,8 @@ def compute_routes_cost(
     omega_soc: float = 0.0,
     charge_policy: str = "greedy",
     charge_weights: CostWeights | None = None,
+    start_time_s: float | None = None,
+    start_soc_kwh: float | None = None,
 ) -> float:
     """Compute the full GA cost for a set of decoded routes.
 
@@ -476,12 +525,17 @@ def compute_routes_cost(
     will show a false SoC shortfall on such routes even when they are
     genuinely feasible under optimal charging (see m7.md's fourteenth
     finding; tests/test_milp_exact.py cross-checks this directly).
+
+    start_time_s / start_soc_kwh: passed to evaluate_route for every route;
+    used to cost one vehicle's remaining plan from its current position
+    (evrp.dynamic.reoptimise).
     """
     total = c_vehicle * len(routes)
     for route in routes:
         result = evaluate_route(
             route, instance, energy_model, vehicle, station_map,
             charge_policy=charge_policy, charge_weights=charge_weights,
+            start_time_s=start_time_s, start_soc_kwh=start_soc_kwh,
         )
         cb = result.cost
         total += cb.distance + cb.energy + cb.time + cb.battery
@@ -517,7 +571,9 @@ def _node_from_route(
                 service_time=0.0,
                 tw_start=getattr(s, "tw_start_s", 0),
                 tw_end=getattr(s, "tw_end_s", 1_000_000),
-                power_kw=getattr(s, "power_kw", 0.0),
+                # The LP's dwell is z / power_kw in arc-time units, so hand it
+                # kWh per time unit (Instance.time_units_per_hour).
+                power_kw=getattr(s, "power_kw", 0.0) / instance.time_units_per_hour,
                 price=getattr(s, "price", 0.0),
             ))
         else:

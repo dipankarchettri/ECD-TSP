@@ -232,7 +232,8 @@ def solve_milp_exact(
             tw_end[dummy_id] = s.tw_end_s
             is_station[dummy_id] = True
             station_price[dummy_id] = s.price
-            station_power[dummy_id] = s.power_kw
+            # kWh per time unit of dur_s (Instance.time_units_per_hour).
+            station_power[dummy_id] = s.power_kw / instance.time_units_per_hour
 
     # Arc energy
     arc_energy = np.zeros((n, n))

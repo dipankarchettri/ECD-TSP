@@ -42,7 +42,7 @@ flowchart TB
         F1[KPI Logger → parquet]
         F2[Folium / Kepler map replay]
         F3[Statistical analysis<br/>Wilcoxon, Friedman]
-        F4[Streamlit dashboard]
+        F4[Live dashboard<br/>FastAPI + React]
     end
 
     A1 --> B1

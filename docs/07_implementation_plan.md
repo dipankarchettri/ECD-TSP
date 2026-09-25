@@ -57,7 +57,7 @@ evrp-dynamic/
 │   │   └── plots.py
 │   └── viz/
 │       ├── map_replay.py         # folium animation
-│       └── dashboard.py          # streamlit
+│       └── dashboard.py          # superseded by api/ (FastAPI) + frontend/ (React)
 ├── scripts/
 │   ├── build_instance.py
 │   ├── run_static.py
@@ -97,7 +97,7 @@ through code.
 | Stats | scipy.stats, `scikit-posthocs` (Nemenyi) | |
 | Plots | matplotlib for the thesis, plotly for exploration | Thesis figures must be vector PDF |
 | Maps | folium (static + animated), kepler.gl (wow-factor demo) | |
-| Dashboard | Streamlit | 200 lines gets you a live demo for the viva |
+| Dashboard | FastAPI (`api/`) + React/Vite (`frontend/`) | Replaced Streamlit: the live demo needs a WebSocket stream and separate depot / driver / simulation / research screens |
 | Testing | pytest, hypothesis for property tests | |
 | Env | `uv` or `venv` + `pyproject.toml`; Docker for OSRM | |
 

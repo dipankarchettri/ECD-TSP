@@ -15,11 +15,26 @@ from __future__ import annotations
 
 from evrp.domain.state import FleetState, StationStatus, VehicleState, VehicleStatus
 
+# Regression guard for the customer-concentration pathology found running
+# the live dashboard: a bug in `_rebalance_pool`'s cheapest-insertion
+# rebalance (evrp.dynamic.reoptimise) snowballed nearly all of a fleet's
+# customers onto 1-2 vehicles over repeated re-optimisations, while the
+# rest were emptied to bare depot round trips. Every existing invariant
+# still held throughout (conservation, no duplicates) because the bug was
+# a quality pathology, not a correctness violation -- it went unnoticed by
+# automated checks and was only caught by a human looking at a live map.
+# `MAX_VEHICLE_LOAD_RATIO` is deliberately generous (a real depot can
+# legitimately cluster many nearby customers onto one vehicle) -- it is
+# meant to catch near-total concentration, not ordinary load imbalance.
+MAX_VEHICLE_LOAD_RATIO = 4.0
+MIN_CUSTOMERS_FOR_CONCENTRATION_CHECK = 6
+
 
 class FleetManager:
     def __init__(self):
         self.state = FleetState(clock=0.0)
         self._previous_planned: dict[int, list[int]] | None = None
+        self._previous_executed: dict[int, list[int]] = {}
 
     def snapshot(self) -> FleetState:
         return self.state
@@ -64,7 +79,9 @@ class FleetManager:
         if planned and planned[-1] == 0:
             planned.insert(-1, customer_id)
         else:
-            planned.append(customer_id)
+            # Nothing left to re-plan (the return to the depot is already
+            # executed or committed): a fresh trip out and back.
+            planned.extend([customer_id, 0])
         vs.planned = planned
         if customer_id in self.state.pending_requests:
             self.state.pending_requests.remove(customer_id)
@@ -111,15 +128,17 @@ class FleetManager:
            executed/committed/planned, pending_requests, or unserved.
         """
         for vid, vs in self.state.vehicles.items():
-            previous = (
-                self._previous_planned.get(vid) if self._previous_planned else None
-            )
-            if previous is not None:
-                prior_executed = [n for n in previous if n in vs.executed]
-                if len(vs.executed) < len(prior_executed):
-                    raise AssertionError(
-                        f"vehicle {vid}: executed prefix shrank across commit"
-                    )
+            # Compare against the executed list itself, not a membership
+            # count over the previous full route: the depot appears there
+            # twice (start and end), which made that count trip as soon as
+            # anything was actually executed -- latent until the rolling
+            # horizon (evrp.dynamic.rolling) started advancing `executed`.
+            prior = self._previous_executed.get(vid, [])
+            if vs.executed[: len(prior)] != prior:
+                raise AssertionError(
+                    f"vehicle {vid}: executed prefix shrank or changed across "
+                    f"commit ({prior} -> {vs.executed})"
+                )
 
         seen: dict[int, int] = {}
         for vs in self.state.vehicles.values():
@@ -144,3 +163,42 @@ class FleetManager:
             vid: list(vs.executed + vs.committed + vs.planned)
             for vid, vs in self.state.vehicles.items()
         }
+        self._previous_executed = {
+            vid: list(vs.executed) for vid, vs in self.state.vehicles.items()
+        }
+
+    def assert_no_customer_concentration(self, customer_ids: set[int]) -> None:
+        """Regression guard: no single vehicle should hold a wildly
+        disproportionate share of the fleet's customers (see module-level
+        comment on `MAX_VEHICLE_LOAD_RATIO` for why this exists).
+
+        Not one of docs/02 sec 2.6's numbered invariants -- those are
+        about correctness (every customer served exactly once), and the
+        bug this guards against didn't violate any of them. This is a
+        quality/plausibility check: call it after any re-optimisation
+        that can move customers between vehicles (the P2-P4 decomposed
+        rebalance), not after every single-vehicle P1 event.
+        """
+        counts = {
+            vid: sum(
+                1 for n in vs.executed + vs.committed + vs.planned
+                if n in customer_ids
+            )
+            for vid, vs in self.state.vehicles.items()
+        }
+        total = sum(counts.values())
+        if total < MIN_CUSTOMERS_FOR_CONCENTRATION_CHECK or not counts:
+            return
+
+        fair_share = total / len(counts)
+        limit = fair_share * MAX_VEHICLE_LOAD_RATIO
+        offenders = {vid: n for vid, n in counts.items() if n > limit}
+        if offenders:
+            raise AssertionError(
+                f"customer concentration: {offenders} vehicle(s) hold far "
+                f"more than a fair share ({fair_share:.1f} customers/vehicle "
+                f"x {MAX_VEHICLE_LOAD_RATIO:g} = {limit:.1f} limit) of "
+                f"{total} total customers across {len(counts)} vehicles -- "
+                "likely the rebalance-pool snowball pathology, not a "
+                "legitimate routing decision"
+            )

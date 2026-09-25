@@ -4,8 +4,11 @@
 STATION_OUTAGE (when it affects exactly one vehicle) resolve to one
 vehicle's own route, which is exactly the case
 `evrp.dynamic.subinstance.build_sub_instance`'s `depot_node_id` override
-supports (the vehicle's last executed node stands in for its current
-position).
+supports. Every re-plan starts from `evrp.dynamic.rolling.plan_start`: the
+vehicle's last frozen node (executed or committed), the time it leaves it
+and its charge there, and only its `planned` nodes are re-solved. The
+caller advances the fleet to the event time first (`advance_fleet`); a
+vehicle that was never advanced re-plans from the depot at opening time.
 
 **Multi-vehicle scope (P2-P4) -- decomposed approximation, not a joint
 solve.** docs/05's own pseudocode builds one SubInstance across several
@@ -39,7 +42,7 @@ mutation, which isn't implemented either. Both raise `NotImplementedError`.
 
 from __future__ import annotations
 
-import math
+import dataclasses
 import time
 from dataclasses import dataclass
 
@@ -47,6 +50,7 @@ from evrp.config import GAConfig
 from evrp.domain.entities import Instance, Vehicle
 from evrp.dynamic.events import Event, EventType
 from evrp.dynamic.fleet_manager import FleetManager
+from evrp.dynamic.rolling import PlanStart, plan_start
 from evrp.dynamic.stability import churn
 from evrp.dynamic.subinstance import build_sub_instance
 from evrp.dynamic.warmstart import _cheapest_insertion_position, build_seed_population
@@ -70,6 +74,8 @@ class ReoptimiseOutcome:
     old_cost: float | None = None
     new_cost: float | None = None
     scope: tuple[int, ...] = ()
+    n_generations: int = 0
+    n_evaluations: int = 0
 
 
 def _apply_event_to_state(
@@ -125,10 +131,28 @@ def _apply_event_to_state(
     raise NotImplementedError(f"unhandled event type: {event.type!r}")
 
 
+def _remaining_cost(
+    start: PlanStart,
+    tail: list[int],
+    instance: Instance,
+    vehicle: Vehicle,
+    energy_model: EnergyModel | None,
+    config: GAConfig,
+) -> float:
+    """Cost of the not-yet-frozen part of one vehicle's route: from its
+    anchor, at its departure time and charge, through `tail`. Old and new
+    plans are both costed this way, so the acceptance test compares like
+    with like."""
+    return compute_routes_cost(
+        [[start.anchor, *tail]], instance, {s.id: s for s in instance.stations},
+        energy_model, vehicle, c_vehicle=config.c_vehicle,
+        start_time_s=start.depart_s, start_soc_kwh=start.soc_kwh,
+    )
+
+
 def _replan_one_vehicle(
     vid: int,
-    depot_node_id: int,
-    depot_tw_start_s: float,
+    start: PlanStart,
     customer_ids: set[int],
     incumbent_order_full_ids: list[int],
     instance: Instance,
@@ -139,21 +163,23 @@ def _replan_one_vehicle(
     budget_s: float,
     excluded_station_id: int | None,
     event: Event,
-) -> tuple[list[int], float] | None:
-    """Re-solve one vehicle's route over `customer_ids`, anchored at
-    `depot_node_id`. Returns (new_planned, new_cost) in full-instance node
-    ids, or None if the GA found no feasible routing.
+) -> tuple[list[int], float, int, int] | None:
+    """Re-solve one vehicle's remaining route over `customer_ids`, starting
+    from `start` (its last frozen node, departure time and state of charge,
+    docs/05 sec 5.5). Returns (new_tail, new_cost, generations,
+    n_evaluations) -- new_tail in full-instance node ids, ending at the
+    depot, to be installed as `start.keep + new_tail` -- or None if the GA
+    found no feasible routing.
 
-    A vehicle with zero remaining customers is a trivial round trip back to
-    the depot, not an infeasibility -- handled directly, no GA call.
+    A vehicle with zero remaining customers just heads back to the depot
+    (or stays there), not an infeasibility -- handled directly, no GA call.
     """
     if not customer_ids:
-        new_planned = [depot_node_id, 0]
-        new_cost = compute_routes_cost(
-            [new_planned], instance, {s.id: s for s in instance.stations},
-            energy_model, vehicle, c_vehicle=config.c_vehicle,
+        new_tail = [] if start.anchor == 0 else [0]
+        new_cost = _remaining_cost(
+            start, new_tail, instance, vehicle, energy_model, config,
         )
-        return new_planned, new_cost
+        return new_tail, new_cost, 0, 0
 
     sub_instance, node_map = build_sub_instance(
         instance,
@@ -161,11 +187,16 @@ def _replan_one_vehicle(
         excluded_station_ids=(
             {excluded_station_id} if excluded_station_id is not None else None
         ),
-        depot_node_id=depot_node_id,
-        depot_tw_start_s=depot_tw_start_s,
+        depot_node_id=start.anchor,
+        depot_tw_start_s=start.depart_s,
     )
     sub_stations = {s.id: s for s in sub_instance.stations}
     all_customer_ids = [c.id for c in sub_instance.customers]
+    # The sub-instance's routes start from the anchor with whatever charge
+    # the vehicle has left there, not a fresh morning battery.
+    sub_vehicle = dataclasses.replace(
+        vehicle, soc_init_frac=start.soc_kwh / vehicle.capacity_kwh,
+    )
 
     incumbent_order = [
         node_map.old_to_new[n] for n in incumbent_order_full_ids if n in customer_ids
@@ -173,13 +204,13 @@ def _replan_one_vehicle(
 
     rng = make_rng(seed, f"reoptimise:{vid}:{event.type}:{event.time}")
     seed_population = build_seed_population(
-        incumbent_order, all_customer_ids, sub_instance, vehicle,
+        incumbent_order, all_customer_ids, sub_instance, sub_vehicle,
         energy_model, rng, mu=config.population_size,
     )
 
     sub_config = config.model_copy(update={"budget_seconds": budget_s})
-    routes_new, _cost, _gens, _evals, _diag = run_ga(
-        sub_instance, vehicle, energy_model, sub_stations, sub_config,
+    routes_new, _cost, gens, evals, _diag = run_ga(
+        sub_instance, sub_vehicle, energy_model, sub_stations, sub_config,
         seed=seed, seed_population=seed_population,
     )
     if not routes_new:
@@ -187,18 +218,18 @@ def _replan_one_vehicle(
 
     # Split is unconstrained-fleet (deferred feature, CLAUDE.md's "Hard
     # fleet-size cap"): it may decide 2+ routes are cheaper even though
-    # this scope has exactly one real vehicle. Concatenate back into a
-    # single route (drop the extra depot visits) rather than silently
-    # fabricating vehicles the scope doesn't have.
-    translated_routes = [node_map.translate_route(r) for r in routes_new]
-    new_planned = translated_routes[0] if len(translated_routes) == 1 else (
-        [n for r in translated_routes for n in r if n != 0] + [0]
+    # this scope has exactly one real vehicle. Chain them into one trip
+    # (drop the intermediate returns to node 0) rather than silently
+    # fabricating vehicles the scope doesn't have. Node 0 of the
+    # sub-instance is the anchor on the way out and the real depot on the
+    # way back, so every route's interior is taken and the depot appended.
+    new_tail = [
+        node_map.new_to_old[n] for r in routes_new for n in r[1:-1]
+    ] + [0]
+    new_cost = _remaining_cost(
+        start, new_tail, instance, vehicle, energy_model, config,
     )
-    new_cost = compute_routes_cost(
-        [new_planned], instance, {s.id: s for s in instance.stations},
-        energy_model, vehicle, c_vehicle=config.c_vehicle,
-    )
-    return new_planned, new_cost
+    return new_tail, new_cost, gens, evals
 
 
 def _insertion_delta(
@@ -218,24 +249,58 @@ def _rebalance_pool(
     redistributed within the scope" / "k spatially closest" intent,
     approximated without a joint multi-vehicle solve -- see module
     docstring). Distance-only, deterministic given the pool's sorted order.
+
+    Seeded with each vehicle's own incumbent assignment, not built from
+    scratch: a customer only moves to a different scope vehicle when doing
+    so is strictly cheaper than its own vehicle's best re-insertion of it.
+    Without that anchor, comparing marginal-insertion-cost against routes
+    that all start *empty* snowballs -- a vehicle that wins one early
+    customer has more candidate insertion points for the next one too, so
+    repeated events concentrate the whole scope's customers onto whichever
+    1-2 vehicles won early, emptying the rest to bare depot round trips.
+    Found running the live dashboard: 15 of 18 vehicles ended a session at
+    a 2-stop (depot-only) plan after a handful of P2 events, ~90 of 100
+    customers piled onto the other 3.
+
+    Every customer's move/stay decision is made against the *original*
+    incumbent partition, not against other customers' in-progress moves --
+    deciding against a route that is itself being mutated mid-pass makes
+    the outcome depend on sort order in confusing, non-local ways (moving
+    customer A can make it look cheap for unrelated customer B to follow
+    it, which was itself an artifact, not a real rebalancing need).
     """
     n_customers = len(instance.customers)
     state = fleet.snapshot()
-    pool: list[int] = []
-    for vid in scope:
-        for n in state.vehicles[vid].planned:
-            if 0 < n <= n_customers:
-                pool.append(n)
+
+    original: dict[int, list[int]] = {
+        vid: [n for n in state.vehicles[vid].planned if 0 < n <= n_customers]
+        for vid in scope
+    }
+    owner = {n: vid for vid, ns in original.items() for n in ns}
+
+    assignment = dict(owner)
+    for cid in sorted(owner):
+        home_vid = owner[cid]
+        home_route = [n for n in original[home_vid] if n != cid]
+        home_pos = _cheapest_insertion_position(home_route, cid, instance)
+        best_vid = home_vid
+        best_delta = _insertion_delta(home_route, cid, home_pos, instance)
+
+        for vid in scope:
+            if vid == home_vid:
+                continue
+            pos = _cheapest_insertion_position(original[vid], cid, instance)
+            delta = _insertion_delta(original[vid], cid, pos, instance)
+            if delta < best_delta:
+                best_vid, best_delta = vid, delta
+
+        assignment[cid] = best_vid
 
     routes: dict[int, list[int]] = {vid: [] for vid in scope}
-    for cid in sorted(pool):
-        best_vid, best_pos, best_delta = scope[0], 0, math.inf
-        for vid in scope:
-            pos = _cheapest_insertion_position(routes[vid], cid, instance)
-            delta = _insertion_delta(routes[vid], cid, pos, instance)
-            if delta < best_delta:
-                best_vid, best_pos, best_delta = vid, pos, delta
-        routes[best_vid].insert(best_pos, cid)
+    for cid in sorted(assignment):
+        vid = assignment[cid]
+        pos = _cheapest_insertion_position(routes[vid], cid, instance)
+        routes[vid].insert(pos, cid)
     return routes
 
 
@@ -254,12 +319,15 @@ def _reoptimise_multi(
 ) -> ReoptimiseOutcome:
     scope_list = sorted(scope)
     state = fleet.snapshot()
+    stations = {s.id: s for s in instance.stations}
     old_planned = {vid: list(state.vehicles[vid].planned) for vid in scope_list}
+    starts = {
+        vid: plan_start(state.vehicles[vid], instance, energy_model, vehicle, stations)
+        for vid in scope_list
+    }
     old_cost_total = sum(
-        compute_routes_cost(
-            [old_planned[vid]], instance, {s.id: s for s in instance.stations},
-            energy_model, vehicle, c_vehicle=config.c_vehicle,
-        )
+        _remaining_cost(starts[vid], starts[vid].tail, instance, vehicle,
+                        energy_model, config)
         for vid in scope_list
     )
 
@@ -267,11 +335,12 @@ def _reoptimise_multi(
     per_vehicle_budget = max(budget_total / len(scope_list), MIN_PER_VEHICLE_BUDGET_S)
 
     new_planned: dict[int, list[int]] = {}
+    new_cost_total = 0.0
+    total_gens = 0
+    total_evals = 0
     for vid in scope_list:
-        vs = state.vehicles[vid]
-        depot_node_id = vs.executed[-1] if vs.executed else 0
         result = _replan_one_vehicle(
-            vid, depot_node_id, state.clock, set(rebalanced[vid]),
+            vid, starts[vid], set(rebalanced[vid]),
             rebalanced[vid], instance, vehicle, energy_model, config, seed,
             per_vehicle_budget, excluded_station_id, event,
         )
@@ -281,15 +350,12 @@ def _reoptimise_multi(
                 reason="ga_infeasible", wall_s=time.perf_counter() - t0,
                 old_cost=old_cost_total, scope=tuple(scope_list),
             )
-        new_planned[vid], _ = result
+        new_tail, new_cost, gens, evals = result
+        new_planned[vid] = starts[vid].keep + new_tail
+        new_cost_total += new_cost
+        total_gens += gens
+        total_evals += evals
 
-    new_cost_total = sum(
-        compute_routes_cost(
-            [new_planned[vid]], instance, {s.id: s for s in instance.stations},
-            energy_model, vehicle, c_vehicle=config.c_vehicle,
-        )
-        for vid in scope_list
-    )
     scope_customer_ids = {
         n for vid in scope_list for n in old_planned[vid]
         if 0 < n <= len(instance.customers)
@@ -305,15 +371,20 @@ def _reoptimise_multi(
     if accept:
         for vid in scope_list:
             fleet.replace_vehicle_plan(vid, new_planned[vid])
+        fleet.assert_no_customer_concentration(
+            {c.id for c in instance.customers}
+        )
         return ReoptimiseOutcome(
             event=event, vehicle_id=scope_list[0], accepted=True, reason="improved",
             wall_s=time.perf_counter() - t0, churn=churn_metrics,
             old_cost=old_cost_total, new_cost=new_cost_total, scope=tuple(scope_list),
+            n_generations=total_gens, n_evaluations=total_evals,
         )
     return ReoptimiseOutcome(
         event=event, vehicle_id=scope_list[0], accepted=False, reason="not_worth_churn",
         wall_s=time.perf_counter() - t0, churn=churn_metrics,
         old_cost=old_cost_total, new_cost=new_cost_total, scope=tuple(scope_list),
+        n_generations=total_gens, n_evaluations=total_evals,
     )
 
 
@@ -369,15 +440,16 @@ def reoptimise(
     state = fleet.snapshot()
     vs = state.vehicles[vid]
     old_planned = list(vs.planned)
-    old_cost = compute_routes_cost(
-        [old_planned], instance, {s.id: s for s in instance.stations},
-        energy_model, vehicle, c_vehicle=config.c_vehicle,
+    start = plan_start(
+        vs, instance, energy_model, vehicle, {s.id: s for s in instance.stations},
+    )
+    old_cost = _remaining_cost(
+        start, start.tail, instance, vehicle, energy_model, config,
     )
 
-    depot_node_id = vs.executed[-1] if vs.executed else 0
-    scope_customer_ids = {n for n in old_planned if 0 < n <= len(instance.customers)}
+    scope_customer_ids = {n for n in start.tail if 0 < n <= len(instance.customers)}
     result = _replan_one_vehicle(
-        vid, depot_node_id, state.clock, scope_customer_ids, old_planned,
+        vid, start, scope_customer_ids, start.tail,
         instance, vehicle, energy_model, config, seed, budget_total,
         excluded_station_id, event,
     )
@@ -386,7 +458,8 @@ def reoptimise(
             event=event, vehicle_id=vid, accepted=False, reason="ga_infeasible",
             wall_s=time.perf_counter() - t0, old_cost=old_cost, scope=(vid,),
         )
-    new_planned, new_cost = result
+    new_tail, new_cost, gens, evals = result
+    new_planned = start.keep + new_tail
 
     churn_metrics = churn(instance, [old_planned], [new_planned], scope_customer_ids)
     accept = new_cost + KAPPA_CHURN * churn_metrics["edges"] < old_cost
@@ -397,9 +470,11 @@ def reoptimise(
             event=event, vehicle_id=vid, accepted=True, reason="improved",
             wall_s=time.perf_counter() - t0, churn=churn_metrics,
             old_cost=old_cost, new_cost=new_cost, scope=(vid,),
+            n_generations=gens, n_evaluations=evals,
         )
     return ReoptimiseOutcome(
         event=event, vehicle_id=vid, accepted=False, reason="not_worth_churn",
         wall_s=time.perf_counter() - t0, churn=churn_metrics,
+        n_generations=gens, n_evaluations=evals,
         old_cost=old_cost, new_cost=new_cost, scope=(vid,),
     )

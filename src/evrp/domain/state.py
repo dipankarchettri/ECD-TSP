@@ -36,6 +36,10 @@ class VehicleState:
     vehicle_id: int
     status: VehicleStatus = VehicleStatus.IDLE
     position: LatLon | None = None
+    # Departure time from, and state of charge on leaving, executed[-1] --
+    # where the un-frozen part of the plan starts (docs/05 sec 5.5's
+    # start_time / start_soc). Maintained by evrp.dynamic.rolling.
+    free_at: float = 0.0
     soc_kwh: float = 0.0
     payload_kg: float = 0.0
     executed: list[int] = field(default_factory=list)

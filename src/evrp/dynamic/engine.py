@@ -60,12 +60,17 @@ def run_dynamic(
     held_out_fraction: float = 0.1,
     customer_cancel_rate: float = 0.0,
     station_outage_rate: float = 0.0,
+    commit_horizon_s: float = 900.0,
 ) -> tuple[list[list[int]], float, int, int, dict]:
     """Run the dynamic engine. Returns the same tuple shape as run_ga.
 
     At disruption_rate=0.0 and customer_cancel_rate=0.0 and
     station_outage_rate=0.0, this must reproduce run_ga's result exactly
     (the dod=0 validation invariant, .claude/rules/dynamic.md).
+
+    commit_horizon_s: stops a vehicle reaches within this long of an event
+    are frozen along with its current leg (docs/05 sec 5.4 knob 1; 15 min
+    is the documented default).
     """
     no_disruption = (
         disruption_rate == 0.0
@@ -152,7 +157,7 @@ def run_dynamic(
     sim = Simulator(
         horizon_s=horizon_s, fleet=manager, policy=policy, instance=instance,
         vehicle=vehicle, energy_model=energy_model, stations=stations,
-        config=config, seed=seed,
+        config=config, seed=seed, commit_horizon_s=commit_horizon_s,
     )
     for e in resolved_events:
         sim.schedule(e)

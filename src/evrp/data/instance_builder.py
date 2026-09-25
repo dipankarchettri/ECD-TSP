@@ -418,6 +418,9 @@ def build_instance(
         "name": "bengaluru",
         "seed": seed,
         "horizon_s": ic.horizon_s,
+        # duration_s comes from OSRM in seconds and station power in kW, so
+        # an hour is 3600 duration units (see Instance.time_units_per_hour).
+        "time_units_per_hour": 3600.0,
         "bbox": {
             "name": "bengaluru",
             "min_lat": bbox_min_lat,

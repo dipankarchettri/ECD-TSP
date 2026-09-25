@@ -3,12 +3,16 @@
 
 from __future__ import annotations
 
+import numpy as np
+import pytest
+
 from evrp.config import GAConfig
 from evrp.data.benchmark import parse_schneider
+from evrp.domain.entities import Customer, Depot, Instance, LatLon, Vehicle
 from evrp.dynamic.events import Event, EventType
 from evrp.dynamic.fleet_manager import FleetManager
 from evrp.dynamic.policies import build_policy
-from evrp.dynamic.reoptimise import reoptimise
+from evrp.dynamic.reoptimise import _rebalance_pool, reoptimise
 from evrp.dynamic.subinstance import build_sub_instance
 from evrp.ga.engine import run_ga
 from evrp.model.energy import AbstractUnitRateModel
@@ -286,3 +290,163 @@ class TestMultiVehicleScope:
         ]
         assert held_out in all_planned
         manager.assert_invariants(set(all_ids))
+
+
+def _two_cluster_instance() -> Instance:
+    """Depot at the origin; customers 1-3 clustered along the x-axis,
+    customers 4-6 clustered along the (perpendicular) y-axis -- two
+    well-separated, non-collinear clusters so a misassigned customer has a
+    genuine detour cost (collinear test points would make "insert on the
+    way to the far cluster" artificially free)."""
+    coord = {
+        0: (0.0, 0.0),
+        1: (10.0, 0.0), 2: (11.0, 0.0), 3: (12.0, 0.0),
+        4: (0.0, 110.0), 5: (0.0, 111.0), 6: (0.0, 112.0),
+    }
+    n = len(coord)
+    depot = Depot(coords=LatLon(lat=0.0, lon=0.0), tw_start_s=0.0, tw_end_s=1e6)
+    customers = tuple(
+        Customer(
+            id=i, demand_kg=1.0, service_time_s=0.0, tw_start=0.0, tw_end=1e6,
+            coords=LatLon(lat=coord[i][1], lon=coord[i][0]),
+        )
+        for i in range(1, n)
+    )
+    vehicles = (
+        Vehicle(
+            id=0, capacity_kwh=1e6, payload_max_kg=1e6, soc_min_frac=0.0,
+            soc_max_frac=1.0, soc_init_frac=1.0, soc_end_frac=0.0,
+        ),
+    )
+
+    def _d(i: int, j: int) -> float:
+        (xi, yi), (xj, yj) = coord[i], coord[j]
+        return ((xi - xj) ** 2 + (yi - yj) ** 2) ** 0.5
+
+    dist = np.array([[_d(i, j) for j in range(n)] for i in range(n)])
+    return Instance(
+        metadata={"routing_provider": "euclidean"},
+        depot=depot, customers=customers, stations=(), vehicles=vehicles,
+        distance_m=dist, duration_s=dist, elevation_m=np.zeros(n),
+        elevation_delta_m=None, temperature_c=None,
+    )
+
+
+class TestRebalancePoolAntiSnowball:
+    """`_rebalance_pool` must anchor each customer to its current vehicle
+    and only move it when strictly cheaper elsewhere -- not rebuild every
+    scoped vehicle's route from scratch, which snowballs (see the module
+    docstring / this fix's history: a live-dashboard session emptied 15 of
+    18 vehicles to bare depot round trips after a handful of P2 events)."""
+
+    def test_already_well_clustered_routes_are_left_untouched(self):
+        # This is the direct regression test for the production bug: an
+        # incumbent partition with nothing wrong with it must come back
+        # unchanged (route order may differ -- only the per-vehicle
+        # customer *sets* are this function's actual contract), not get
+        # rebuilt from scratch every time this runs.
+        inst = _two_cluster_instance()
+        manager = FleetManager()
+        manager.commit([[0, 1, 2, 3, 0], [0, 4, 5, 6, 0]])
+
+        rebalanced = _rebalance_pool([0, 1], manager, inst)
+
+        assert set(rebalanced[0]) == {1, 2, 3}
+        assert set(rebalanced[1]) == {4, 5, 6}
+
+    def test_does_not_collapse_onto_a_single_vehicle(self):
+        # One customer (6) sits on the wrong vehicle's route. What the
+        # *right* target for it is turns out to be a genuine tie for a
+        # distance-only greedy (consolidating a whole detour-worthy region
+        # onto one vehicle is legitimately cheap once any node from that
+        # region is already there) -- this heuristic is documented as an
+        # approximation, not a joint optimum, so this test doesn't assert
+        # one specific resulting partition. What it does assert is the
+        # actual production failure mode: every scoped vehicle still has
+        # at least one customer afterwards, and the total is conserved --
+        # neither vehicle gets emptied out the way 15 of 18 real vehicles
+        # were before this fix.
+        inst = _two_cluster_instance()
+        manager = FleetManager()
+        manager.commit([[0, 1, 2, 3, 6, 0], [0, 4, 5, 0]])
+
+        rebalanced = _rebalance_pool([0, 1], manager, inst)
+
+        assert set(rebalanced[0]) | set(rebalanced[1]) == {1, 2, 3, 4, 5, 6}
+        assert rebalanced[0], "vehicle 0 must not be emptied"
+        assert rebalanced[1], "vehicle 1 must not be emptied"
+
+
+class TestCustomerConcentrationGuard:
+    """Regression guard for the exact production bug: `_rebalance_pool`
+    used to snowball a scope's customers onto 1-2 vehicles. Every existing
+    invariant (conservation, no duplicates) held throughout that bug --
+    it was a quality pathology, not a correctness violation -- so this is
+    a separate, additional check (`FleetManager.assert_no_customer_concentration`),
+    not one of docs/02 sec 2.6's numbered invariants."""
+
+    def test_raises_on_a_concentrated_partition(self):
+        # 6 vehicles, 12 customers: 11 piled onto vehicle 0, the rest
+        # (1 customer) scattered, 4 vehicles left completely empty --
+        # the same shape the real bug produced (~90 of 100 customers on
+        # 3 of 18 vehicles, most of the rest emptied), just smaller.
+        manager = FleetManager()
+        manager.commit([
+            [*range(1, 12), 0],
+            [12, 0],
+            [0],
+            [0],
+            [0],
+            [0],
+        ])
+
+        with pytest.raises(AssertionError, match="concentration"):
+            manager.assert_no_customer_concentration(set(range(1, 13)))
+
+    def test_does_not_raise_on_a_reasonably_balanced_partition(self):
+        manager = FleetManager()
+        manager.commit([
+            [1, 2, 3, 0],
+            [4, 5, 6, 0],
+            [7, 8, 9, 0],
+        ])
+        manager.assert_no_customer_concentration({1, 2, 3, 4, 5, 6, 7, 8, 9})
+
+    def test_skips_check_below_the_minimum_customer_count(self):
+        # Small pools are noisy (a 2-vehicle, 4-customer scope where one
+        # vehicle legitimately takes 3 isn't a snowball) -- the guard
+        # should not fire below MIN_CUSTOMERS_FOR_CONCENTRATION_CHECK.
+        manager = FleetManager()
+        manager.commit([[1, 2, 3, 0], [0]])
+        manager.assert_no_customer_concentration({1, 2, 3})
+
+    def test_wired_into_reoptimise_multi_accept_path(self):
+        # The real P2-P4 path calls this guard after every accepted
+        # multi-vehicle rebalance -- confirm the fixed `_rebalance_pool`
+        # actually passes it end-to-end, not just in isolation.
+        inst, vehicle, energy_model, stations = _load_multi()
+        cfg = _config()
+        all_ids = sorted(c.id for c in inst.customers)
+        held_out = all_ids[-1]
+        initial_ids = set(all_ids) - {held_out}
+
+        sub, node_map = build_sub_instance(inst, initial_ids)
+        sub_stations = {s.id: s for s in sub.stations}
+        routes0, _cost0, *_ = run_ga(
+            sub, vehicle, energy_model, sub_stations, cfg, seed=9
+        )
+        routes_full = [node_map.translate_route(r) for r in routes0]
+        assert len(routes_full) >= 2
+
+        manager = FleetManager()
+        manager.commit(routes_full)
+
+        policy = build_policy("P2", inst, k=1)
+        event = Event(EventType.NEW_REQUEST, 100.0, {"customer_id": held_out})
+
+        # Raises if the concentration guard fires -- it shouldn't, since
+        # this exercises the fixed rebalance code.
+        reoptimise(
+            event, manager, policy, inst, vehicle, energy_model, stations,
+            cfg, seed=9,
+        )

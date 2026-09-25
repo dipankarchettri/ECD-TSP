@@ -65,6 +65,13 @@ def build_sub_instance(
     deliberate approximation (snapping to the last completed stop rather
     than continuous in-transit position), not a live "where is the
     vehicle right now" query.
+
+    With an anchor, node 0 plays two roles: routes *leave* from the anchor
+    but must *return* to the real depot. Split and the evaluator both close
+    every route at node 0, so the matrices are made asymmetric: row 0
+    holds the anchor's outgoing arcs, column 0 the arcs into the real
+    depot. Without this a re-planned vehicle was costed (and routed) as if
+    its day ended wherever it happened to be when the event fired.
     """
     excluded_station_ids = excluded_station_ids or set()
     old_customer_ids = sorted(customer_ids - {depot_node_id})
@@ -125,6 +132,18 @@ def build_sub_instance(
         if instance.elevation_delta_m is not None
         else None
     )
+    if depot_node_id != 0:
+        # Arcs *into* node 0 go to the real depot (see docstring).
+        sub_distance[:, 0] = instance.distance_m[idx, 0]
+        sub_duration[:, 0] = instance.duration_s[idx, 0]
+        if sub_elevation_delta is not None:
+            sub_elevation_delta[:, 0] = instance.elevation_delta_m[idx, 0]
+        elif sub_elevation is not None:
+            # Node-elevation mode derives an arc's climb as elev[j] - elev[i],
+            # which cannot tell the anchor from the depot at node 0 -- give
+            # the sub-instance explicit deltas instead.
+            sub_elevation_delta = sub_elevation[None, :] - sub_elevation[:, None]
+            sub_elevation_delta[:, 0] = float(instance.elevation_m[0]) - sub_elevation
     # temperature_c is a whole-horizon hourly series (see
     # evaluator.py's evaluate_route: "hour 0 = start of horizon"), not
     # indexed by node id -- copy it through unchanged rather than slicing

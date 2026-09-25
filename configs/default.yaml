@@ -49,6 +49,7 @@ ga:
 
 simulator:
   horizon_s: 28800         # 8 hours
+  commit_horizon_s: 900    # freeze stops reached within 15 min (docs/05 5.4)
   new_request_rate: 0.5    # per hour
   breakdown_rate: 0.02     # per hour per vehicle
   station_outage_rate: 0.01  # per hour per station

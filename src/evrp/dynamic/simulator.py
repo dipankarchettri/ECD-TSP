@@ -1,12 +1,13 @@
 """Discrete-event simulator (docs/05 sec 5.3).
 
 Dispatches each pre-generated disruption event to `reoptimise()`
-(evrp.dynamic.reoptimise, P1-scope only -- see its module docstring for
-what's covered and what's deferred). No position/SoC interpolation between
-events (docs/05 sec 5.3's `advance_clock_to`) -- this milestone tracks the
-executed/committed/planned split structurally, not a continuous vehicle
-position, so there is nothing to interpolate yet; `self.clock` only
-advances to each event's own timestamp.
+(evrp.dynamic.reoptimise -- see its module docstring for what's covered and
+what's deferred). Before each event the fleet is advanced to the event's
+time (docs/05 sec 5.3's `advance_clock_to`, evrp.dynamic.rolling): stops
+already served become executed, the current leg and anything inside the
+commitment horizon become committed, and only the rest can be re-planned.
+Positions between stops are not interpolated here -- a re-plan starts from
+the last frozen node, which is all the optimiser needs.
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ from evrp.domain.entities import Instance, Vehicle
 from evrp.dynamic.events import Event, event_priority
 from evrp.dynamic.fleet_manager import FleetManager
 from evrp.dynamic.reoptimise import ReoptimiseOutcome, reoptimise
+from evrp.dynamic.rolling import advance_fleet
 from evrp.model.energy import EnergyModel
 
 
@@ -33,6 +35,7 @@ class Simulator:
         stations: dict[int, object] | None = None,
         config: GAConfig | None = None,
         seed: int = 42,
+        commit_horizon_s: float = 0.0,
     ):
         self.horizon_s = horizon_s
         self._queue: list[tuple[float, int, int, Event]] = []
@@ -45,6 +48,7 @@ class Simulator:
         self.stations = stations
         self.config = config
         self.seed = seed
+        self.commit_horizon_s = commit_horizon_s
         self.outcomes: list[ReoptimiseOutcome] = []
 
     def schedule(self, event: Event):
@@ -56,6 +60,10 @@ class Simulator:
         while self._queue:
             t, _priority, _tiebreak, event = heapq.heappop(self._queue)
             self.clock = t
+            advance_fleet(
+                self.fleet, t, self.instance, self.energy_model, self.vehicle,
+                self.stations, self.commit_horizon_s,
+            )
             outcome = reoptimise(
                 event, self.fleet, self.policy, self.instance, self.vehicle,
                 self.energy_model, self.stations, self.config, self.seed,
