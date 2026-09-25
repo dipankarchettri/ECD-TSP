@@ -44,16 +44,16 @@ const EASE = [0.16, 1, 0.3, 1] as const
 const DUR = { fast: 0.3, med: 0.5, slow: 0.85, draw: 1.9, pulse: 2.2 } as const
 
 const C = {
-  accent: '#0f766e',
+  accent: '#1b3a4b',
   depot: '#b91c1c',
   customer: '#94a3b8',
-  visited: '#0f766e',
+  visited: '#1b3a4b',
   station: '#d97706',
-  reject: '#dc2626',
+  reject: '#7a3030',
   alt: '#4f46e5',
   inactive: '#cbd5e1',
   surface: '#faf9f7',
-  border: '#e7e5e4',
+  border: '#d8d6d0',
   text: '#1c1917',
   muted: '#78716c',
 } as const

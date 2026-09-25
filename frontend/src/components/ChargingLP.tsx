@@ -99,7 +99,7 @@ export default function ChargingLP() {
                 <XAxis dataKey="node" />
                 <YAxis />
                 <Tooltip />
-                <Line type="monotone" dataKey="soc" stroke="#0f766e" strokeWidth={2} dot={false} />
+                <Line type="monotone" dataKey="soc" stroke="#1b3a4b" strokeWidth={2} dot={false} />
               </LineChart>
             </ResponsiveContainer>
           </div>
@@ -108,7 +108,7 @@ export default function ChargingLP() {
             {result.feasible ? (
               result.summary
             ) : (
-              <>Infeasible route {routeText}. SoC violation {result.cost ? result.cost.penalty_soc?.toFixed(3) : '0.000'} and time-window/capacity penalties remain visible in the table.</>
+              <>Infeasible route {routeText}. SoC shortfall {result.soc_shortfall.reduce((a, b) => a + b, 0).toFixed(3)} kWh and time-window/capacity penalties remain visible in the table.</>
             )}
           </div>
 

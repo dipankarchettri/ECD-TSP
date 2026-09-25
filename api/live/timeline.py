@@ -3,12 +3,9 @@
 docs/05 sec 5.3: "use the actual OSRM polyline, not a straight line --
 it matters for credibility." Position between stops is linear
 interpolation along the *real* fetched geometry, not the straight-line
-depot-to-customer chord. Stop timing (arrival/departure) uses the same
-simplified cumulative duration-and-service-time walk already established
-in evrp.dynamic.stability's churn_time (arc duration + service time,
-ignoring time-window waiting) -- a documented approximation, not the
-LP's exact wait-aware schedule, kept consistent with that precedent
-rather than inventing a second approximation.
+depot-to-customer chord. Stop timing (arrival/departure) is the T0
+evaluator's earliest-feasible schedule, including waits for time windows
+and charging dwell -- see build_vehicle_timeline.
 """
 
 from __future__ import annotations
@@ -18,7 +15,9 @@ import math
 from dataclasses import dataclass, field
 
 from api.osrm import fetch_route_geometry
-from evrp.domain.entities import Instance
+from evrp.domain.entities import Instance, Vehicle
+from evrp.model.energy import EnergyModel
+from evrp.optimise.evaluator import evaluate_route
 
 
 def _haversine_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
@@ -41,6 +40,7 @@ class Stop:
     lon: float
     arrival_s: float
     departure_s: float
+    charge_kwh: float | None = None  # kind == "station" only
 
 
 @dataclass
@@ -100,17 +100,31 @@ def build_vehicle_timeline(
     vehicle_id: int,
     route: list[int],
     instance: Instance,
-    depot_start_s: float,
-    service_times: dict[int, float],
+    energy_model: EnergyModel | None,
+    vehicle: Vehicle,
+    stations: dict[int, object],
+    start_time_s: float | None = None,
+    start_soc_kwh: float | None = None,
+    prefix: list[Stop] | None = None,
 ) -> VehicleTimeline:
-    """Build a timeline from a route (full node sequence, position/depot
-    at both ends) using the instance's duration matrix for stop timing and
-    real OSRM geometry for the visual line between consecutive stops.
+    """Timeline for `route`, timed by the optimiser's own schedule.
+
+    Stop times come from `evaluate_route` (earliest-feasible walk: waits for
+    a window to open, charging dwell = charge_kwh / power_kw in the
+    instance's time unit), the same walk the rolling horizon uses to decide
+    what has been executed -- so the map, the ETAs and the fleet state all
+    agree. An earlier version walked durations itself, ignored window
+    waiting, and hard-coded its own charging-time conversion.
+
+    For a re-planned vehicle, `route` starts at its last executed node,
+    walked from `start_time_s` / `start_soc_kwh`, and `prefix` carries the
+    stops already driven (ending with that same node), taken verbatim from
+    the previous timeline so a re-plan never rewrites the past.
     """
 
     def _coords(node_id: int) -> tuple[float, float]:
         n_c = len(instance.customers)
-        if node_id == 0 or node_id > n_c + len(instance.stations):
+        if node_id == 0:
             c = instance.depot.coords
         elif node_id <= n_c:
             c = instance.customers_by_id(node_id).coords
@@ -118,39 +132,36 @@ def build_vehicle_timeline(
             c = instance.stations_by_id(node_id).coords
         return (c.lat, c.lon)
 
-    def _kind(node_id: int, position: int) -> str:
-        n_c = len(instance.customers)
+    def _kind(node_id: int) -> str:
         if node_id == 0:
             return "depot"
-        if node_id <= n_c:
+        if node_id <= len(instance.customers):
             return "customer"
         return "station"
 
-    stops: list[Stop] = []
-    t = depot_start_s
+    res = evaluate_route(
+        route, instance, energy_model, vehicle, stations,
+        start_time_s=start_time_s, start_soc_kwh=start_soc_kwh,
+    )
+    walked: list[Stop] = []
     for i, node_id in enumerate(route):
         lat, lon = _coords(node_id)
-        if i == 0:
-            arrival = t
-        else:
-            prev = route[i - 1]
-            arc_dur = float(instance.duration_s[prev, node_id])
-            arrival = t + arc_dur
-        service = service_times.get(node_id, 0.0)
-        departure = arrival + service
-        stops.append(Stop(node_id, _kind(node_id, i), lat, lon, arrival, departure))
-        t = departure
+        kind = _kind(node_id)
+        walked.append(Stop(
+            node_id, kind, lat, lon, res.arrival_s[i], res.departure_s[i],
+            res.charge_kwh.get(i, 0.0) if kind == "station" else None,
+        ))
+
+    stops = walked if not prefix else [*prefix, *walked[1:]]
 
     legs: list[_Leg] = []
-    for i in range(len(route) - 1):
-        a, b = route[i], route[i + 1]
-        lat_a, lon_a = _coords(a)
-        lat_b, lon_b = _coords(b)
+    for i in range(len(stops) - 1):
+        a, b = stops[i], stops[i + 1]
         try:
-            geo = fetch_route_geometry([(lon_a, lat_a), (lon_b, lat_b)])
+            geo = fetch_route_geometry([(a.lon, a.lat), (b.lon, b.lat)])
             raw_points = [(pt[1], pt[0]) for pt in geo["coordinates"]]  # -> (lat, lon)
         except Exception:
-            raw_points = [(lat_a, lon_a), (lat_b, lon_b)]
+            raw_points = [(a.lat, a.lon), (b.lat, b.lon)]
 
         cum = [0.0]
         for j in range(1, len(raw_points)):
@@ -159,7 +170,7 @@ def build_vehicle_timeline(
 
         legs.append(_Leg(
             points=raw_points, cum_dist_m=cum,
-            depart_s=stops[i].departure_s, arrive_s=stops[i + 1].arrival_s,
+            depart_s=a.departure_s, arrive_s=b.arrival_s,
         ))
 
     return VehicleTimeline(vehicle_id=vehicle_id, stops=stops, legs=legs)

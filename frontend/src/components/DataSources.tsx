@@ -43,7 +43,7 @@ export default function DataSources() {
               <XAxis dataKey="name" />
               <YAxis />
               <Tooltip />
-              <Bar dataKey="value" fill="#0f766e" />
+              <Bar dataKey="value" fill="#1b3a4b" />
             </BarChart>
           </ResponsiveContainer>
         </div>
@@ -60,7 +60,7 @@ export default function DataSources() {
               <XAxis dataKey="name" />
               <YAxis />
               <Tooltip />
-              <Bar dataKey="value" fill="#0f766e" />
+              <Bar dataKey="value" fill="#1b3a4b" />
             </BarChart>
           </ResponsiveContainer>
         </div>

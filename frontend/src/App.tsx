@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react'
-import { apiGet } from './lib/api'
+import { useState } from 'react'
+import { PageHeader } from './components/ui'
 import Overview from './components/Overview'
 import InstanceMap from './components/InstanceMap'
 import DataSources from './components/DataSources'
@@ -22,25 +22,14 @@ const tabs: { key: TabKey; label: string }[] = [
   { key: 'benchmark', label: 'Benchmark Validation' },
 ]
 
+/** Methods explainer: the static walkthrough of the model and algorithm
+ * components, one tab per piece. */
 export default function App() {
   const [tab, setTab] = useState<TabKey>('overview')
-  const [apiStatus, setApiStatus] = useState('Checking API...')
-
-  useEffect(() => {
-    apiGet<string[]>('/instances')
-      .then(() => setApiStatus('API connected'))
-      .catch((error: unknown) => setApiStatus(error instanceof Error ? error.message : 'API unavailable'))
-  }, [])
 
   return (
-    <div className="app-shell">
-      <header className="topbar">
-        <div>
-          <div className="eyebrow">EVRP Dynamic</div>
-          <h1>Read-only dashboard</h1>
-        </div>
-        <div className="status-pill">{apiStatus}</div>
-      </header>
+    <div className="page methods">
+      <PageHeader eyebrow="Methods" title="How the solver works" />
 
       <nav className="tabs">
         {tabs.map((item) => (
@@ -50,7 +39,7 @@ export default function App() {
         ))}
       </nav>
 
-      <main className="content">
+      <div className="content">
         {tab === 'overview' && <Overview />}
         {tab === 'map' && <InstanceMap />}
         {tab === 'data' && <DataSources />}
@@ -59,7 +48,7 @@ export default function App() {
         {tab === 'energy' && <EnergyModel />}
         {tab === 'ga' && <GAMechanics />}
         {tab === 'benchmark' && <BenchmarkValidation />}
-      </main>
+      </div>
     </div>
   )
 }

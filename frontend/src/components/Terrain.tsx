@@ -18,10 +18,10 @@ function HeatLayer({ points }: { points: Array<[number, number, number]> }) {
       blur: 20,
       minOpacity: 0.3,
       gradient: {
-        0.2: '#e0f2fe',
-        0.45: '#7dd3fc',
-        0.7: '#34d399',
-        1: '#f59e0b',
+        0.2: '#c8d3d8',
+        0.45: '#6d8fa3',
+        0.7: '#1b3a4b',
+        1: '#8a6d3b',
       },
     })
     if (!layer) return
@@ -110,7 +110,7 @@ export default function Terrain() {
                 <XAxis dataKey="name" />
                 <YAxis />
                 <Tooltip />
-                <Bar dataKey="value" fill="#0f766e" />
+                <Bar dataKey="value" fill="#1b3a4b" />
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -131,7 +131,7 @@ function Legend({ min, max }: { min: number; max: number }) {
   return (
     <div className="terrain-legend">
       <div>Elevation</div>
-      <div className="legend-gradient" />
+      <div className="legend-scale"><span /><span /><span /></div>
       <div className="legend-labels">
         <span>{min.toFixed(0)} m</span>
         <span>{max.toFixed(0)} m</span>

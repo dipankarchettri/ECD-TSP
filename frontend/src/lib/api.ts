@@ -19,7 +19,7 @@ export async function apiPost<T>(path: string, body: unknown): Promise<T> {
     body: JSON.stringify(body),
   })
   if (!response.ok) {
-    throw new Error(`POST ${path} failed with ${response.status}`)
+    throw new Error(await errorDetail(response, `POST ${path} failed with ${response.status}`))
   }
   return response.json() as Promise<T>
 }
@@ -30,4 +30,14 @@ export async function apiGetText<T>(path: string): Promise<T> {
     throw new Error(`GET ${path} failed with ${response.status}`)
   }
   return response.json() as Promise<T>
+}
+
+/** FastAPI puts a human-readable reason in `detail`; prefer it over the bare status. */
+async function errorDetail(response: Response, fallback: string): Promise<string> {
+  try {
+    const body = await response.json()
+    return typeof body?.detail === 'string' ? body.detail : fallback
+  } catch {
+    return fallback
+  }
 }

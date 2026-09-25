@@ -38,6 +38,10 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+from api.live.ws import router as live_router  # noqa: E402
+
+app.include_router(live_router)
+
 
 def instances_dir() -> Path:
     return ROOT / "data" / "instances"
@@ -355,7 +359,7 @@ def lp_solve(req: LPSolveRequest) -> Any:
                         name=f"sta_{s.id}",
                         is_station=True,
                         service_time=0.0,
-                        power_kw=s.power_kw,
+                        power_kw=s.power_kw / inst.time_units_per_hour,
                         price=price,
                     )
                 )

@@ -22,7 +22,7 @@ export default function EnergyModel() {
   }, [mass, drag])
 
   const flatLine = useMemo(() => Array.from({ length: 5 }, (_, index) => ({ x: index, y: 0.15 })), [])
-  const series = Object.entries(data).map(([label, points], index) => ({ label, points, color: ['#0f766e', '#2563eb', '#7c3aed'][index % 3] }))
+  const series = Object.entries(data).map(([label, points], index) => ({ label, points, color: ['#1b3a4b', '#2e4b63', '#5c4a72'][index % 3] }))
 
   return (
     <section className="panel">
@@ -54,9 +54,9 @@ export default function EnergyModel() {
             <XAxis dataKey="name" />
             <YAxis />
             <Tooltip />
-            <Line type="monotone" dataKey="payload0" stroke="#0f766e" dot={false} />
-            <Line type="monotone" dataKey="payload300" stroke="#2563eb" dot={false} />
-            <Line type="monotone" dataKey="payload600" stroke="#7c3aed" dot={false} />
+            <Line type="monotone" dataKey="payload0" stroke="#1b3a4b" dot={false} />
+            <Line type="monotone" dataKey="payload300" stroke="#2e4b63" dot={false} />
+            <Line type="monotone" dataKey="payload600" stroke="#5c4a72" dot={false} />
             <Line type="monotone" dataKey="flat" stroke="#1f2937" strokeDasharray="4 4" dot={false} />
           </LineChart>
         </ResponsiveContainer>

@@ -42,7 +42,7 @@ export default function InstanceMap() {
               key={String(node.id)}
               center={[Number(node.lat), Number(node.lon)] as any}
               radius={5}
-              color="#2563eb"
+              color="#2e4b63"
               fillOpacity={0.7}
             >
               <Popup>
@@ -57,7 +57,7 @@ export default function InstanceMap() {
               key={String(node.id)}
               center={[Number(node.lat), Number(node.lon)] as any}
               radius={stationRadius(Number(node.power_kw))}
-              color="#0f766e"
+              color="#1b3a4b"
               fillOpacity={0.75}
             >
               <Popup>
