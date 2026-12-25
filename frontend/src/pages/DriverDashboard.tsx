@@ -4,7 +4,7 @@ import RouteMap from '../components/live/RouteMap'
 import { StopList } from '../components/live/VehicleItinerary'
 import { Badge, Card, Empty, Progress } from '../components/ui'
 import { DAY_START_HOUR, DEFAULT_INSTANCE_PATH } from '../lib/config'
-import { completedCustomers, customerIndex, isLate, sortedVehicles, stopTitle, vehicleColor, vehicleName } from '../lib/fleet'
+import { chargingCounts, completedCustomers, customerIndex, isLate, sortedVehicles, stopTitle, vehicleColor, vehicleName } from '../lib/fleet'
 import { useInstanceGeography } from '../lib/instanceGeography'
 import { EVENT_LABELS, formatChargeDuration, formatClock, formatKwh, formatSimTime, STATUS_LABELS } from '../lib/live'
 import { useLive } from '../lib/LiveProvider'
@@ -65,6 +65,7 @@ export default function DriverDashboard() {
   }
 
   const done = completedCustomers(v, state.tSim, horizon)
+  const charging = chargingCounts(v, state.tSim, horizon)
   const customerStops = v.stops.filter((s) => s.kind === 'customer')
   const total = new Set([...done, ...customerStops.map((s) => s.node_id)]).size
   const next = v.stops.find((s) => s.node_id === v.targetNodeId && s.departure_s >= state.tSim) ?? null
@@ -157,8 +158,13 @@ export default function DriverDashboard() {
             </div>
             <div>
               <div className="stat-label">Charging stops</div>
-              <div className="stat-value">{v.stops.filter((s) => s.kind === 'station' && s.departure_s >= state.tSim).length}</div>
-              <div className="muted">still to do</div>
+              <div className="stat-value">
+                {charging.done}
+                <small> / {charging.total}</small>
+              </div>
+              <div className="muted">
+                {charging.total === 0 ? 'none needed today' : charging.done === charging.total ? 'all done' : `${charging.total - charging.done} still to do`}
+              </div>
             </div>
             <div>
               <div className="stat-label">Back at depot</div>

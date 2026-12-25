@@ -72,6 +72,17 @@ export function completedCustomers(v: VehicleState, t: number, horizon: number):
   return done
 }
 
+/** Charging stops finished and still ahead at time t. Counts visits, not
+ * stations, since a van may use the same charger twice. */
+export function chargingCounts(v: VehicleState, t: number, horizon: number): { done: number; total: number } {
+  let done = 0
+  for (const { plan, from, to } of planWindows(v, horizon)) {
+    done += plan.stops.filter((s) => s.kind === 'station' && s.departure_s >= from && s.departure_s < to && s.departure_s <= t).length
+  }
+  const ahead = planAt(v, t).stops.filter((s) => s.kind === 'station' && s.departure_s > t).length
+  return { done, total: done + ahead }
+}
+
 /** Delivered vs total at time t, fleet-wide. Total is everything delivered
  * so far plus everything still in the plans in force at t, de-duplicated
  * across vans (a replan can move a customer from one van to another). */

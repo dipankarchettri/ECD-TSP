@@ -5,7 +5,7 @@ import { EventFeed, feedItems } from '../components/live/EventFeed'
 import { StopList } from '../components/live/VehicleItinerary'
 import { Badge, Card, Empty, PageHeader, PhaseBadge, Progress, Stat } from '../components/ui'
 import { DAY_START_HOUR, OWNER_START_CONFIG } from '../lib/config'
-import { completedCustomers, customerIndex, fleetSummary, isLate, sortedVehicles, stopTitle, vehicleColor, vehicleName } from '../lib/fleet'
+import { chargingCounts, completedCustomers, customerIndex, fleetSummary, isLate, sortedVehicles, stopTitle, vehicleColor, vehicleName } from '../lib/fleet'
 import { useInstanceGeography } from '../lib/instanceGeography'
 import { formatClock, formatCost, STATUS_LABELS, type VehicleState } from '../lib/live'
 import { useLive } from '../lib/LiveProvider'
@@ -197,6 +197,7 @@ function FleetRow({ v, horizon, tSim, customers, open, onToggle }: {
   onToggle: () => void
 }) {
   const done = completedCustomers(v, tSim, horizon)
+  const charging = chargingCounts(v, tSim, horizon)
   const planned = v.stops.filter((s) => s.kind === 'customer')
   const total = new Set([...done, ...planned.map((s) => s.node_id)]).size
   const next = v.stops.find((s) => s.node_id === v.targetNodeId && s.departure_s >= tSim)
@@ -220,7 +221,9 @@ function FleetRow({ v, horizon, tSim, customers, open, onToggle }: {
           </span>
         </div>
       </td>
-      <td>{v.stops.filter((s) => s.kind === 'station').length}</td>
+      <td>
+        {charging.done}/{charging.total}
+      </td>
       <td>{late ? <Badge tone="danger">{late}</Badge> : <span className="muted">0</span>}</td>
       <td>{last ? formatClock(last.departure_s, DAY_START_HOUR) : '-'}</td>
       <td className="row-actions">

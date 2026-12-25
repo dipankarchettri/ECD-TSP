@@ -50,3 +50,6 @@ frontend/.vite/
 # package cache) and build output -- not source code, not part of the
 # reproducible research pipeline, not to be reviewed as a diff.
 thesis/
+
+# Demo launcher PIDs and logs
+.demo/
