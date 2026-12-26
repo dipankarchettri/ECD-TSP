@@ -190,37 +190,69 @@ def _energy_arrays(instance: Instance, model: EnergyModel | None, payload_max: f
 
 def _candidate_table(instance, a_kwh, aux_kwh, soc_range: float, k: int) -> np.ndarray:
     """cand[a, b] = up to k station ids with the smallest detour from a to b
-    that a full battery can reach from a and leave towards b."""
-    n = len(instance.distance_m)
+    that a full battery can reach from a and leave towards b. Only for b a
+    customer or the depot: no other pair is ever looked up."""
     ids = np.array([s.id for s in instance.stations], np.int64)
     k = min(k, len(ids))
-    if k == 0:
-        return np.full((n, n, 1), -1, np.int64)
-    d = instance.distance_m
-    empty = a_kwh + aux_kwh
-    # A station on top of either endpoint offers no distinct stop.
-    usable_in = (empty[:, ids] <= soc_range) & (d[:, ids] > EPS)
-    usable_out = (empty[ids, :] <= soc_range) & (d[ids, :] > EPS)
-    cand = np.full((n, n, k), -1, np.int64)
-    for a in range(n):
-        detour = d[a, ids][:, None] + d[ids, :]
-        detour = np.where(usable_in[a][:, None] & usable_out, detour, INF)
-        order = np.argsort(detour, axis=0, kind="stable")[:k]
-        best = np.take_along_axis(detour, order, axis=0)
-        cand[a] = np.where(np.isfinite(best), ids[order], -1).T
+    n, n_to = len(instance.distance_m), len(instance.customers) + 1
+    cand = np.full((n, n_to, max(k, 1)), -1, np.int64)
+    if k:
+        d = np.ascontiguousarray(instance.distance_m, float)
+        empty = np.ascontiguousarray(a_kwh + aux_kwh, float)
+        _fill_candidates(
+            d, d, empty, empty, ids, float(soc_range), float(soc_range), cand)
     return cand
+
+
+@njit(cache=True)
+def _fill_candidates(d_from, d, empty_from, empty, ids, reach, soc_range, cand):
+    """cand rows for the origins whose distances and energies to all nodes are
+    the rows of d_from and empty_from, left with `reach` kWh. Equal detours
+    keep the order of `ids`."""
+    n, n_to, k = cand.shape
+    best = np.empty(k)
+    for a in range(n):
+        for b in range(n_to):
+            best[:] = INF
+            cand[a, b, :] = -1
+            for f in ids:
+                # A station on top of either endpoint offers no distinct stop.
+                if (
+                    empty_from[a, f] > reach or d_from[a, f] <= EPS
+                    or empty[f, b] > soc_range or d[f, b] <= EPS
+                ):
+                    continue
+                detour = d_from[a, f] + d[f, b]
+                if detour >= best[k - 1]:
+                    continue
+                m = k - 1
+                while m > 0 and detour < best[m - 1]:
+                    best[m], cand[a, b, m] = best[m - 1], cand[a, b, m - 1]
+                    m -= 1
+                best[m], cand[a, b, m] = detour, f
 
 
 def _energy_floor(a, b, aux, ids) -> float:
     if (a < 0).any() or (b < 0).any():
         return 0.0
     floor = 1.0
+    stations = np.array(ids, np.int64)
     for e in (a + aux, b):
-        for f in ids:
-            detour = e[:, f, None] + e[None, f, :]
-            direct = np.where(e > 0, e, 1.0)
-            floor = min(floor, float(np.where(e > 0, detour / direct, 1.0).min()))
+        e = np.ascontiguousarray(e, float)
+        floor = min(floor, _least_detour_share(e, stations))
     return 1.0 if floor > 1.0 - 1e-9 else floor
+
+
+@njit(cache=True)
+def _least_detour_share(e, ids):
+    """Smallest ratio of going a -> station -> b to going a -> b directly."""
+    floor = 1.0
+    for a in range(len(e)):
+        for b in range(len(e)):
+            if e[a, b] > 0.0:
+                for f in ids:
+                    floor = min(floor, (e[a, f] + e[f, b]) / e[a, b])
+    return floor
 
 
 def build_problem(
@@ -299,6 +331,51 @@ def build_problem(
         if n_wider < n_bad:
             problem, n_bad = wider, n_wider
     return problem
+
+
+def anchored(
+    p: Problem,
+    station_ids: list[int],
+    anchor: int,
+    depart_s: float,
+    soc_kwh: float,
+    payload_kg: float,
+    first_leg_s: np.ndarray,
+    tw_start: np.ndarray,
+    tw_end: np.ndarray,
+) -> Problem:
+    """The same problem for one vehicle already on the road: routes leave from
+    node `anchor` at `depart_s` with `soc_kwh` above the floor and
+    `payload_kg` on board, and still end at the depot. Node 0 therefore means
+    the anchor in row 0 and the depot in column 0; node ids do not change.
+
+    first_leg_s: travel time from the anchor to every node. tw_start, tw_end:
+    windows by node, for closed stations and extended deadlines.
+    """
+    def moved(m: np.ndarray, row: np.ndarray | None = None) -> np.ndarray:
+        m = m.copy()
+        m[0] = m[anchor] if row is None else row
+        return m
+
+    a_kwh = p.a_kwh + p.b_kwh * payload_kg
+    empty = p.a_kwh + p.aux_kwh
+    cand = moved(p.cand)
+    reach = min(soc_kwh, p.soc_range)
+    if station_ids and np.isfinite(p.soc_range):
+        # What is within reach depends on the charge left, not a full battery.
+        _fill_candidates(
+            p.dist[anchor : anchor + 1], p.dist, (a_kwh + p.aux_kwh)[
+                anchor : anchor + 1], empty, np.array(station_ids, np.int64),
+            float(reach), p.soc_range, cand[:1])
+    tw_start = tw_start.copy()
+    tw_start[0] = depart_s
+    return p._replace(
+        dist=moved(p.dist), dur=moved(p.dur, first_leg_s), a_kwh=moved(a_kwh),
+        b_kwh=moved(p.b_kwh), aux_kwh=moved(p.aux_kwh),
+        regen_cap_kwh=moved(p.regen_cap_kwh), tw_start=tw_start, tw_end=tw_end,
+        cand=cand, payload_max=p.payload_max - payload_kg, soc_start=float(reach),
+        symmetric=False,
+    )
 
 
 # --------------------------------------------------------------------- #
@@ -777,6 +854,6 @@ def route_for(
 
 
 __all__ = [
-    "Problem", "Work", "build_problem", "make_work", "pack", "route_for",
+    "Problem", "Work", "anchored", "build_problem", "make_work", "pack", "route_for",
     "routes_for",    "sequence_cost", "split_capped_kernel", "split_kernel",
 ]

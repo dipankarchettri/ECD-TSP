@@ -13,10 +13,13 @@ export const DAY_START_HOUR = 8
 export type Intensity = 'low' | 'medium' | 'high'
 
 /** Poisson disruption rates (events per hour), passed to /live/start. */
-export const INTENSITY_PRESETS: Record<Intensity, { new_request_rate: number; customer_cancel_rate: number; station_outage_rate: number }> = {
-  low: { new_request_rate: 1.0, customer_cancel_rate: 0.1, station_outage_rate: 0.1 },
-  medium: { new_request_rate: 2.0, customer_cancel_rate: 0.3, station_outage_rate: 0.2 },
-  high: { new_request_rate: 5.0, customer_cancel_rate: 0.6, station_outage_rate: 0.5 },
+export const INTENSITY_PRESETS: Record<Intensity, {
+  new_request_rate: number; customer_cancel_rate: number; station_outage_rate: number
+  breakdown_rate: number; traffic_surge_rate: number
+}> = {
+  low: { new_request_rate: 1.0, customer_cancel_rate: 0.1, station_outage_rate: 0.1, breakdown_rate: 0.02, traffic_surge_rate: 0.1 },
+  medium: { new_request_rate: 2.0, customer_cancel_rate: 0.3, station_outage_rate: 0.2, breakdown_rate: 0.1, traffic_surge_rate: 0.5 },
+  high: { new_request_rate: 5.0, customer_cancel_rate: 0.6, station_outage_rate: 0.5, breakdown_rate: 0.3, traffic_surge_rate: 1.0 },
 }
 
 /** What the owner's single "Start the day" button runs. Same defaults the

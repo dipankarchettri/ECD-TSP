@@ -1,0 +1,276 @@
+"""Costing and re-planning vehicles that are already on the road.
+
+`Planner` answers, for one moment of the day, the questions every response to
+a disruption needs: what does this vehicle's remaining route cost, how is a
+customer sequence best driven from where the vehicle is now, and which
+vehicle can take one more customer for the least money. Each vehicle keeps
+its own start (place, time, charge, load); station stops are placed by the
+same compiled evaluator the static solver uses (optimise/kernel.py).
+
+The kernel plans with base travel times, except for the next leg, which uses
+the conditions in force. Every candidate is then costed by `evaluate_route`
+under the true conditions, and only that cost decides.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+from collections.abc import Iterable
+
+import numpy as np
+
+from evrp.config import DynamicConfig, GAConfig
+from evrp.domain.entities import Instance, Vehicle
+from evrp.domain.state import VehicleStatus
+from evrp.dynamic.fleet_manager import FleetManager
+from evrp.dynamic.rolling import PlanStart, plan_start
+from evrp.dynamic.subinstance import NodeIdMap, build_sub_instance
+from evrp.model.energy import EnergyModel, PhysicsModel
+from evrp.optimise.evaluator import EvaluationResult, evaluate_route
+from evrp.optimise.kernel import (
+    Problem,
+    anchored,
+    build_problem,
+    make_work,
+    routes_for,
+)
+
+TOL = 1e-6
+FAR = 1e12  # later than any deadline
+
+
+def _loaded(model: EnergyModel | None, payload_kg: float) -> EnergyModel | None:
+    """The model of a vehicle that already carries `payload_kg`: a sub-problem
+    starts counting load from zero."""
+    if payload_kg == 0.0 or not isinstance(model, PhysicsModel):
+        return model
+    return PhysicsModel(params=dataclasses.replace(
+        model.params, mass_curb_kg=model.params.mass_curb_kg + payload_kg))
+
+
+class Planner:
+    def __init__(
+        self,
+        fleet: FleetManager,
+        instance: Instance,
+        vehicle: Vehicle,
+        energy_model: EnergyModel | None,
+        config: GAConfig,
+        dynamic: DynamicConfig,
+    ):
+        self.fleet = fleet
+        self.instance = instance
+        self.vehicle = vehicle
+        self.energy_model = energy_model
+        self.config = config
+        self.dynamic = dynamic
+        self.stations = {s.id: s for s in instance.stations}
+        self.n_customers = len(instance.customers)
+        self._starts: dict[int, PlanStart] = {}
+        self._base = build_problem(
+            instance, vehicle, energy_model, 0.0, config.objective)
+        self._work = make_work(self.n_customers)
+        self._problems: dict[tuple[int, bool], Problem] = {}
+
+    # ------------------------------------------------------------------ #
+    # State
+    # ------------------------------------------------------------------ #
+
+    @property
+    def active(self) -> list[int]:
+        """Vehicles that can still be given work."""
+        state = self.fleet.state
+        return [
+            vid for vid, vs in state.vehicles.items()
+            if vs.status != VehicleStatus.BROKEN and vid not in state.stranded
+        ]
+
+    def start(self, vid: int) -> PlanStart:
+        if vid not in self._starts:
+            self._starts[vid] = plan_start(
+                self.fleet.state.vehicles[vid], self.fleet.state, self.instance,
+                self.energy_model, self.vehicle, self.stations)
+        return self._starts[vid]
+
+    def forget(self, vid: int | None = None) -> None:
+        """Drop what was derived from state that has since changed."""
+        if vid is None:
+            self._starts.clear()
+            self._problems.clear()
+        else:
+            self._starts.pop(vid, None)
+            self._problems = {k: v for k, v in self._problems.items() if k[0] != vid}
+
+    def install(self, vid: int, tail: list[int]) -> None:
+        self.fleet.replace_vehicle_plan(vid, self.start(vid).keep + tail)
+        self._starts[vid] = dataclasses.replace(self.start(vid), tail=list(tail))
+
+    def customers(self, tail: Iterable[int]) -> list[int]:
+        return [n for n in tail if 0 < n <= self.n_customers]
+
+    # ------------------------------------------------------------------ #
+    # Cost
+    # ------------------------------------------------------------------ #
+
+    def evaluate(self, vid: int, tail: list[int]) -> EvaluationResult:
+        s = self.start(vid)
+        return evaluate_route(
+            [s.anchor, *tail], self.instance, self.energy_model, self.vehicle,
+            self.stations, start_time_s=s.depart_s, start_soc_kwh=s.soc_kwh,
+            start_payload_kg=s.payload_kg,
+            conditions=self.fleet.state.conditions.for_vehicle(vid),
+        )
+
+    def cost(self, vid: int, tail: list[int]) -> float:
+        """Cost of driving `tail`, lateness and shortfalls included."""
+        return self._price(vid, tail, self.evaluate(vid, tail))
+
+    def _price(self, vid: int, tail: list[int], res: EvaluationResult) -> float:
+        d, c = self.dynamic, res.cost
+        total = (
+            self.config.objective.apply(c)
+            + d.lateness_weight * c.penalty_tw
+            + d.shortfall_weight * c.penalty_soc
+            + d.overload_weight * c.penalty_capacity
+        )
+        vs = self.fleet.state.vehicles[vid]
+        unused = not self.customers(vs.executed + vs.committed)
+        if unused and self.customers(tail):
+            total += self.config.c_vehicle
+        return total
+
+    # ------------------------------------------------------------------ #
+    # Station placement for given customer sequences
+    # ------------------------------------------------------------------ #
+
+    def sub_problem(
+        self, vid: int, ids: frozenset[int], deadlines: dict[int, float] | None = None,
+    ) -> tuple[Instance, NodeIdMap, Vehicle, EnergyModel | None]:
+        """One vehicle's remaining day as a static instance over `ids`.
+        `deadlines` moves windows' ends later (0 is the depot), never earlier."""
+        s = self.start(vid)
+        cond = self.fleet.state.conditions.for_vehicle(vid)
+        sub, nodes = build_sub_instance(
+            self.instance, set(ids), depot_node_id=s.anchor,
+            depot_tw_start_s=s.depart_s)
+        # Node 0 is the anchor on the way out and the real depot on the way in.
+        duration = sub.duration_s.copy()
+        for new, old in nodes.new_to_old.items():
+            if new or s.anchor:
+                duration[0, new] = cond.travel_time(
+                    s.anchor, old if new else 0, s.depart_s, float(duration[0, new]))
+        late = deadlines or {}
+        sub = dataclasses.replace(
+            sub,
+            duration_s=duration,
+            depot=dataclasses.replace(
+                sub.depot, tw_end_s=max(sub.depot.tw_end_s, late.get(0, 0.0))),
+            customers=tuple(
+                dataclasses.replace(c, tw_end=max(
+                    c.tw_end, late.get(nodes.new_to_old[c.id], 0.0)))
+                for c in sub.customers),
+            stations=tuple(
+                dataclasses.replace(st, tw_start_s=max(
+                    st.tw_start_s,
+                    cond.usable_from(nodes.new_to_old[st.id], s.depart_s)))
+                for st in sub.stations),
+        )
+        vehicle = dataclasses.replace(
+            self.vehicle, soc_init_frac=s.soc_kwh / self.vehicle.capacity_kwh,
+            payload_max_kg=self.vehicle.payload_max_kg - s.payload_kg)
+        return sub, nodes, vehicle, _loaded(self.energy_model, s.payload_kg)
+
+    def tails(
+        self, vid: int, seqs: list[list[int]], late_allowed: bool = False,
+    ) -> list[list[int] | None]:
+        """For each customer sequence: the remaining route with stations put
+        in, or None if it cannot be driven."""
+        if not any(seqs):
+            return [None] * len(seqs)
+        key = (vid, late_allowed)
+        if key not in self._problems:
+            self._problems[key] = self._anchored(vid, late_allowed)
+        routes = routes_for(self._problems[key], self._work, seqs)
+        return [None if r is None else r[1:] for r in routes]
+
+    def _anchored(self, vid: int, late_allowed: bool) -> Problem:
+        s, base = self.start(vid), self._base
+        cond = self.fleet.state.conditions.for_vehicle(vid)
+        tw_start = base.tw_start.copy()
+        for sid in cond.closures:
+            tw_start[sid] = max(tw_start[sid], cond.usable_from(sid, s.depart_s))
+        first_leg = base.dur[s.anchor]
+        if cond.slowdowns:
+            first_leg = np.array([
+                cond.travel_time(s.anchor, n, s.depart_s, float(d))
+                for n, d in enumerate(first_leg)])
+        return anchored(
+            base, list(self.stations), s.anchor, s.depart_s,
+            s.soc_kwh - self.vehicle.soc_min_frac * self.vehicle.capacity_kwh,
+            s.payload_kg, first_leg, tw_start,
+            np.full_like(base.tw_end, FAR) if late_allowed else base.tw_end)
+
+    def way_home(self, vid: int) -> list[int]:
+        """Remaining route of a vehicle with no customers left."""
+        if self.start(vid).anchor == 0:
+            return [] if not self.start(vid).keep else [0]
+        options = [[0], *([sid, 0] for sid in self.stations
+                          if sid != self.start(vid).anchor)]
+        return min(options, key=lambda tail: self.cost(vid, tail))
+
+    def best_tail(self, vid: int, seq: list[int]) -> list[int]:
+        """Cheapest known way to serve `seq` in order. It may be late, or not
+        drivable at all when nothing is; `cost` tells."""
+        if not seq:
+            return self.way_home(vid)
+        options = [self.tails(vid, [seq], late)[0] for late in (False, True)]
+        options = [t for t in options if t] + [[*seq, 0]]
+        return min(options, key=lambda tail: self.cost(vid, tail))
+
+    # ------------------------------------------------------------------ #
+    # Insertion
+    # ------------------------------------------------------------------ #
+
+    def insertion(
+        self, vid: int, cid: int, tail: list[int], must: bool,
+    ) -> tuple[float, list[int]] | None:
+        """Cheapest place for `cid` in one vehicle's remaining route: (extra
+        cost, new tail). Nobody may be served later than their window because
+        of it, unless `must`: a promise already made is kept late rather than
+        dropped. None if it does not fit."""
+        seq = self.customers(tail)
+        before = self.evaluate(vid, tail)
+        base = self._price(vid, tail, before)
+        seqs = [[*seq[:k], cid, *seq[k:]] for k in range(len(seq) + 1)]
+        best = None
+        for late_allowed in (False, True):
+            if late_allowed and (best or not (must or before.cost.penalty_tw > 0.0)):
+                break
+            for new in self.tails(vid, seqs, late_allowed):
+                if new is None:
+                    continue
+                res = self.evaluate(vid, new)
+                if (
+                    res.cost.penalty_soc > TOL or res.cost.penalty_capacity > TOL
+                    or (not must and res.cost.penalty_tw > before.cost.penalty_tw + TOL)
+                ):
+                    continue
+                delta = self._price(vid, new, res) - base
+                if best is None or delta < best[0]:
+                    best = delta, new
+        return best
+
+    def place(self, cid: int, must: bool, exclude: Iterable[int] = ()) -> int | None:
+        """Give `cid` to the vehicle that can take it at the least extra cost.
+        Returns the vehicle, or None if no vehicle can."""
+        best = None
+        for vid in self.active:
+            if vid in exclude:
+                continue
+            found = self.insertion(vid, cid, self.start(vid).tail, must)
+            if found and (best is None or found[0] < best[0]):
+                best = (*found, vid)
+        if best is None:
+            return None
+        self.install(best[2], best[1])
+        return best[2]

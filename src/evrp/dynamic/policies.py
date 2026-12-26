@@ -19,8 +19,9 @@ from __future__ import annotations
 
 import math
 
+from evrp.config import DynamicConfig, load_dynamic_config
 from evrp.domain.entities import Instance
-from evrp.domain.state import FleetState
+from evrp.domain.state import FleetState, VehicleStatus
 from evrp.dynamic.events import Event, EventType
 
 
@@ -128,13 +129,23 @@ def _nearest_vehicle_to_request(
 class _BasePolicy:
     name = "BASE"
 
-    def __init__(self, instance: Instance):
+    def __init__(self, instance: Instance, dynamic: DynamicConfig | None = None):
         self.instance = instance
+        self.dynamic = dynamic or load_dynamic_config()
 
     def freeze_horizon(self, state: FleetState) -> float:
-        return 15 * 60.0  # docs/05 sec 5.4 knob 1 recommended default
+        return self.dynamic.commit_horizon_s
 
-    def _base_scope(self, event: Event, state: FleetState) -> set[int]:
+    def budget_seconds(self, event: Event) -> float:
+        return self.dynamic.policy_budget_s[self.name]
+
+    def _base_scope(
+        self, event: Event, state: FleetState, affected: set[int] | None,
+    ) -> set[int]:
+        """The vehicles the event concerns: as found by the direct response,
+        or estimated from the event alone."""
+        if affected is not None:
+            return set(affected)
         affected = affected_vehicles(event, state, self.instance)
         if event.type == EventType.NEW_REQUEST:
             vid = _nearest_vehicle_to_request(event, state, self.instance)
@@ -150,11 +161,11 @@ class PolicyP0(_BasePolicy):
 
     name = "P0"
 
-    def scope(self, event: Event, state: FleetState) -> set[int]:
+    def scope(
+        self, event: Event, state: FleetState, affected: set[int] | None = None,
+    ) -> set[int]:
         return set()
 
-    def budget_seconds(self, event: Event) -> float:
-        return 0.001  # ~1ms, docs/05 sec 5.4 table
 
 
 class PolicyP1(_BasePolicy):
@@ -162,11 +173,11 @@ class PolicyP1(_BasePolicy):
 
     name = "P1"
 
-    def scope(self, event: Event, state: FleetState) -> set[int]:
-        return self._base_scope(event, state)
+    def scope(
+        self, event: Event, state: FleetState, affected: set[int] | None = None,
+    ) -> set[int]:
+        return self._base_scope(event, state, affected)
 
-    def budget_seconds(self, event: Event) -> float:
-        return 0.5
 
 
 class PolicyP2(_BasePolicy):
@@ -174,30 +185,32 @@ class PolicyP2(_BasePolicy):
 
     name = "P2"
 
-    def __init__(self, instance: Instance, k: int = 2):
-        super().__init__(instance)
-        self.k = k
+    def __init__(
+        self, instance: Instance, dynamic: DynamicConfig | None = None,
+        k: int | None = None,
+    ):
+        super().__init__(instance, dynamic)
+        self.k = self.dynamic.p2_neighbours if k is None else k
 
-    def scope(self, event: Event, state: FleetState) -> set[int]:
-        base = self._base_scope(event, state)
+    def scope(
+        self, event: Event, state: FleetState, affected: set[int] | None = None,
+    ) -> set[int]:
+        base = self._base_scope(event, state, affected)
         if not base:
             return base
-        others = [vid for vid in state.vehicles if vid not in base]
-        centroids = {
-            vid: _route_centroid(self.instance, state.vehicles[vid].planned)
-            for vid in others
+        centre = {
+            vid: _route_centroid(self.instance, vs.planned)
+            for vid, vs in state.vehicles.items() if vs.status != VehicleStatus.BROKEN
         }
-        anchor_vid = next(iter(base))
-        anchor_centroid = _route_centroid(
-            self.instance, state.vehicles[anchor_vid].planned
-        )
+        anchors = [centre[vid] for vid in base if vid in centre]
+        if not anchors:
+            return base
         ranked = sorted(
-            others, key=lambda vid: _haversine_km(anchor_centroid, centroids[vid])
+            (vid for vid in centre if vid not in base),
+            key=lambda vid: min(_haversine_km(a, centre[vid]) for a in anchors),
         )
         return base | set(ranked[: self.k])
 
-    def budget_seconds(self, event: Event) -> float:
-        return 2.0
 
 
 class PolicyP3(_BasePolicy):
@@ -205,12 +218,17 @@ class PolicyP3(_BasePolicy):
 
     name = "P3"
 
-    def __init__(self, instance: Instance, radius_km: float = 5.0):
-        super().__init__(instance)
-        self.radius_km = radius_km
+    def __init__(
+        self, instance: Instance, dynamic: DynamicConfig | None = None,
+        radius_km: float | None = None,
+    ):
+        super().__init__(instance, dynamic)
+        self.radius_km = self.dynamic.p3_radius_km if radius_km is None else radius_km
 
-    def scope(self, event: Event, state: FleetState) -> set[int]:
-        base = self._base_scope(event, state)
+    def scope(
+        self, event: Event, state: FleetState, affected: set[int] | None = None,
+    ) -> set[int]:
+        base = self._base_scope(event, state, affected)
         center = _event_coords(event, self.instance)
         if center is None or not base:
             return base
@@ -223,8 +241,6 @@ class PolicyP3(_BasePolicy):
                     break
         return base | in_radius
 
-    def budget_seconds(self, event: Event) -> float:
-        return 3.0
 
 
 class PolicyP4(_BasePolicy):
@@ -232,14 +248,16 @@ class PolicyP4(_BasePolicy):
 
     name = "P4"
 
-    def scope(self, event: Event, state: FleetState) -> set[int]:
+    def scope(
+        self, event: Event, state: FleetState, affected: set[int] | None = None,
+    ) -> set[int]:
         return set(state.vehicles.keys())
 
-    def budget_seconds(self, event: Event) -> float:
-        return 30.0
 
 
-def build_policy(name: str, instance: Instance, **kwargs):
+def build_policy(
+    name: str, instance: Instance, dynamic: DynamicConfig | None = None, **kwargs,
+):
     registry = {
         "P0": PolicyP0,
         "P1": PolicyP1,
@@ -247,4 +265,4 @@ def build_policy(name: str, instance: Instance, **kwargs):
         "P3": PolicyP3,
         "P4": PolicyP4,
     }
-    return registry[name](instance, **kwargs)
+    return registry[name](instance, dynamic, **kwargs)

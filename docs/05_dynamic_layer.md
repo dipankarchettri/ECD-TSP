@@ -252,3 +252,57 @@ these checks and run them on every experiment:
    exactly. If it doesn't, you have a bug in the state manager, not in the GA.
 
 Check 5 is the highest-value test in the whole project. Write it first.
+
+---
+
+## 5.8 As implemented (December 2026)
+
+Where the code differs from, or settles, what is written above.
+
+**Results from before 2026-12-27 are not comparable and should not be cited.** `P0` used to
+append a new order to the end of the route whose centre was nearest, instead of the cheapest
+feasible insertion this document asks for. That made the baseline look bad and every
+re-optimising policy look good. Lateness was not costed, a closed station was forgotten after
+its own event, and final costs came from simulating the final routes afresh, which lost every
+delay.
+
+**Every event first gets a direct response** (`evrp.dynamic.reoptimise`), the same for all
+policies, that makes the plan workable again. `P0` stops there; the others then re-optimise
+their scope and keep the result only if it beats the direct response by more than the churn
+penalty. So a rejected re-plan can no longer leave a plan that ignores the event.
+
+| Event | Direct response |
+|---|---|
+| New order | Cheapest insertion over all vehicles that makes nobody (more) late; otherwise the order is **rejected** and counted. |
+| Cancellation | Removed, unless its stop is already frozen. |
+| Station outage | The station cannot start a charge until it reopens; the reopening time is taken as known. Affected routes get their stops placed anew, which may mean waiting for the repair. A charge already running is finished. |
+| Breakdown, total | The vehicle finishes a stop it has reached and goes no further. Its customers go to other vehicles, late if need be; if none can take one, it is **unserved** and counted. What it had on board is assumed to be recovered. The leg it was driving is not counted. |
+| Breakdown, partial | All its legs are driven at 0.6 of the speed for a while. |
+| Traffic surge | Legs touching the area take `m` times as long while it lasts, and only the part of a leg driven inside that period. Vehicles are re-planned only if it makes someone late. |
+
+`SERVICE_OVERRUN` is not implemented.
+
+**Assumptions.** Orders are collections: load builds up along the route and is unloaded at the
+depot, so a vehicle on the road has only its remaining capacity. A vehicle back at the depot can
+be sent out again, with the charge it has. The fleet is the vehicles of the initial plan. The
+charge at a stop that is already frozen no longer changes. Slower driving does not change a leg's
+energy use.
+
+**One schedule.** `advance_fleet` writes every executed stop to the vehicle's log, using the
+schedule the optimiser itself costs routes with. All figures come from that log
+(`evrp.dynamic.kpi`), and `check_run` asserts checks 1-3 of sec 5.7 on it after every run. It
+found one real error while this was written (a second trip leaving before the first had ended).
+
+**Scope P2-P4** remains a decomposition: customers are moved between the scoped vehicles while
+that lowers the cost as evaluated (before: by distance alone, ignoring windows and charge), then
+each vehicle's sequence is re-solved by the GA, then the whole scope is accepted or rejected. It
+is not a joint optimum. For P1, brute force over all visiting orders on 34 re-plans of up to six
+customers found nothing better than the GA, and the direct response was already optimal in 33.
+
+**Waiting first** (`wait_first`) is an anticipatory variant of any policy. A vehicle that would
+arrive before a window opens waits where it is rather than at the customer's door. Service starts
+at the same time, but its next leg stays open to change.
+
+**Events that could not matter are not generated.** On the Bengaluru instances every window
+closes within four hours of an eight-hour horizon, so events are drawn up to the last window's
+end. A new order is a held-out customer whose window can still be met from the depot.

@@ -28,7 +28,7 @@ const DEFAULT_FORM: Form = {
 
 function matchingPreset(f: Form): Intensity | 'custom' {
   for (const [k, p] of Object.entries(INTENSITY_PRESETS)) {
-    if (p.new_request_rate === f.new_request_rate && p.customer_cancel_rate === f.customer_cancel_rate && p.station_outage_rate === f.station_outage_rate) return k as Intensity
+    if (Object.entries(p).every(([rate, value]) => f[rate as keyof typeof p] === value)) return k as Intensity
   }
   return 'custom'
 }
@@ -123,6 +123,8 @@ export default function ResearcherDashboard() {
               <NumberField label="New orders" value={form.new_request_rate} step={0.1} onChange={(v) => set('new_request_rate', v)} disabled={active} />
               <NumberField label="Cancellations" value={form.customer_cancel_rate} step={0.1} onChange={(v) => set('customer_cancel_rate', v)} disabled={active} />
               <NumberField label="Charger outages" value={form.station_outage_rate} step={0.1} onChange={(v) => set('station_outage_rate', v)} disabled={active} />
+              <NumberField label="Breakdowns" value={form.breakdown_rate} step={0.1} onChange={(v) => set('breakdown_rate', v)} disabled={active} />
+              <NumberField label="Traffic jams" value={form.traffic_surge_rate} step={0.1} onChange={(v) => set('traffic_surge_rate', v)} disabled={active} />
             </div>
           </div>
           <div className="field-block">

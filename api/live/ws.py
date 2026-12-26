@@ -48,6 +48,8 @@ class StartRequest(BaseModel):
     new_request_rate: float = 3.0
     customer_cancel_rate: float = 0.3
     station_outage_rate: float = 0.2
+    breakdown_rate: float = 0.0
+    traffic_surge_rate: float = 0.0
     held_out_fraction: float = 0.1
     static_budget_seconds: float = 30.0
     energy_model: str = "constant_rate"
@@ -81,6 +83,8 @@ class LiveManager:
             new_request_rate=req.new_request_rate,
             customer_cancel_rate=req.customer_cancel_rate,
             station_outage_rate=req.station_outage_rate,
+            breakdown_rate=req.breakdown_rate,
+            traffic_surge_rate=req.traffic_surge_rate,
             held_out_fraction=req.held_out_fraction,
             static_budget_seconds=req.static_budget_seconds,
             energy_model_name=req.energy_model,

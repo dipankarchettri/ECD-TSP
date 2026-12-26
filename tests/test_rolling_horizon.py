@@ -144,7 +144,9 @@ def test_replan_after_advance_never_touches_frozen_nodes():
         assert full[: len(frozen[vid])] == frozen[vid], "frozen prefix changed"
         assert full[0] == 0 and full[-1] == 0
         seen += [n for n in full if 0 < n <= len(inst.customers)]
-    assert sorted(seen) == all_ids  # every customer once, the new one included
+    # Every customer once; the new one is served or, if no van can still reach
+    # it in time, turned down.
+    assert sorted(seen + fleet.state.rejected) == all_ids
 
 
 def test_anchored_sub_instance_returns_to_real_depot():

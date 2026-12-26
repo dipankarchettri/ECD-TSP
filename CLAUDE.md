@@ -34,7 +34,8 @@ pytest -q                            # full suite
 pytest tests/test_lp_charging.py -q
 ruff check src tests                 # lint
 python scripts/run_static.py --config configs/experiment/<name>.yaml
-python scripts/run_dynamic.py  --config configs/experiment/<name>.yaml
+python scripts/run_e2.py --config configs/experiment/e2_static.yaml   # static benchmark
+python scripts/run_e4.py --config configs/experiment/e4_dynamic.yaml  # dynamic policies
 ```
 
 ## Non-negotiable conventions
@@ -92,29 +93,11 @@ python scripts/run_dynamic.py  --config configs/experiment/<name>.yaml
   `bengaluru_n100_seed42_cap5` (5 kWh, `scripts/make_battery_variant.py`) is the demo
   instance that exercises charging.
 
-## Deferred feature ideas (not started, not scheduled)
-
-- **Hard fleet-size cap (limited-fleet scenario).** Today `Split`
-  (`src/evrp/optimise/split.py`) is unconstrained-fleet: the DP's number of
-  segments (=vehicles) is a free variable, only discouraged via the soft
-  `c_vehicle` cost — there is no `max_vehicles` anywhere in the codebase, so a
-  "customer only has N vehicles available" scenario cannot currently be
-  expressed, soft or hard. Not on the out-of-scope list in `docs/01` §1.3; the
-  documented MILP in `docs/03` already frames the fleet as a bounded index set
-  `K`, so this is a real gap in the heuristic layer, not a deliberate
-  exclusion. Fix sketched (not yet implemented): extend `Split`'s DP from
-  `dist_table[j]` to `dist_table[k][j]` (cost using *exactly* `k` segments,
-  `O(n²·K)`), take the best `k ≤ K` at the end; if `K` vehicles genuinely can't
-  cover every customer, follow the project's elastic-slack convention
-  (penalize unserved customers, don't hard-fail) rather than rejecting the
-  individual outright; thread `max_vehicles` through `GAConfig` → `engine.py`
-  → every `prins_split` call site; add a regression test asserting the GA
-  respects a cap set below the unconstrained optimum's vehicle count.
-  Deliberately deferred — revisit when asked. Note (2026-09-25): on
-  `bengaluru_n100_seed42` the fleet is bound by **payload**, not by this
-  missing cap: 7,982 kg of demand on 600 kg single-trip vans needs ≥14
-  vans, so a cap at the instance's 5 vehicles just leaves ~65 customers
-  unserved. A cap will not by itself make vans charge there.
+- Dynamic results from before 2026-12-27 are invalid for a second reason: `P0` appended
+  new orders to the end of the nearest route instead of inserting them at the cheapest
+  feasible place, and lateness was never costed (docs/05 sec 5.8).
+- Final figures of a dynamic run come from the vehicles' logs (`evrp.dynamic.kpi`). Never
+  re-simulate the final routes: that loses every delay.
 
 ## Resolved scope decisions (for the record)
 
@@ -136,3 +119,11 @@ python scripts/run_dynamic.py  --config configs/experiment/<name>.yaml
   is a real approximation: customers can only move vehicle-to-vehicle in
   the initial rebalance, never mid-GA. State this limitation plainly in
   the thesis rather than presenting P2-P4 results as a joint optimum.
+  Update (2026-12-27): step (1) now judges moves by the plan's true cost
+  (windows, charge, load) instead of distance alone; the function is
+  `rebalance`. The decomposition itself is unchanged.
+- **Fleet-size cap: done** (2026-12-26), as an elastic constraint:
+  `GAConfig.max_vehicles` with `unserved_penalty` per customer left out,
+  handled by Split's capped DP. On `bengaluru_n100_seed42` the fleet is
+  bound by payload (7,982 kg on 600 kg vans needs at least 14), so a cap
+  at the instance's 5 vehicles leaves about 65 customers unserved.

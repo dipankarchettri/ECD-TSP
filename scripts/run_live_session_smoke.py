@@ -25,6 +25,8 @@ async def main():
         new_request_rate=3.0,
         customer_cancel_rate=0.3,
         station_outage_rate=0.2,
+        breakdown_rate=0.5,
+        traffic_surge_rate=1.0,
         held_out_fraction=0.1,
         static_budget_seconds=10.0,
     )

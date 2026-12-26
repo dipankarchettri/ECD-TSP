@@ -67,6 +67,8 @@ export type RunConfig = {
   new_request_rate: number
   customer_cancel_rate: number
   station_outage_rate: number
+  breakdown_rate?: number // absent in transcripts saved before these existed
+  traffic_surge_rate?: number
   horizon_s: number
 }
 
@@ -76,6 +78,9 @@ export type Kpi = {
   vehicles_active: number
   events_handled: number
   events_accepted: number
+  n_late?: number
+  n_rejected?: number
+  n_unserved?: number
 }
 
 export type RunState = {
@@ -99,6 +104,8 @@ export type StartConfig = {
   new_request_rate?: number
   customer_cancel_rate?: number
   station_outage_rate?: number
+  breakdown_rate?: number
+  traffic_surge_rate?: number
   held_out_fraction?: number
   static_budget_seconds?: number
   energy_model?: string
@@ -250,6 +257,7 @@ export const REASON_LABELS: Record<string, string> = {
   p0_direct: 'Inserted directly',
   improved: 'Re-planned',
   not_worth_churn: 'Kept existing plan',
+  rejected_request: 'Order turned down',
   ga_infeasible: 'No feasible re-plan',
   no_affected_vehicle: 'No vehicle affected',
 }

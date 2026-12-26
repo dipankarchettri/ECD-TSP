@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from api.osrm import fetch_route_geometry
 from evrp.domain.entities import Instance, Vehicle
 from evrp.model.energy import EnergyModel
-from evrp.optimise.evaluator import evaluate_route
+from evrp.optimise.evaluator import EvaluationResult, evaluate_route
 
 
 def _haversine_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
@@ -106,6 +106,7 @@ def build_vehicle_timeline(
     start_time_s: float | None = None,
     start_soc_kwh: float | None = None,
     prefix: list[Stop] | None = None,
+    evaluation: EvaluationResult | None = None,
 ) -> VehicleTimeline:
     """Timeline for `route`, timed by the optimiser's own schedule.
 
@@ -119,7 +120,9 @@ def build_vehicle_timeline(
     For a re-planned vehicle, `route` starts at its last executed node,
     walked from `start_time_s` / `start_soc_kwh`, and `prefix` carries the
     stops already driven (ending with that same node), taken verbatim from
-    the previous timeline so a re-plan never rewrites the past.
+    the previous timeline so a re-plan never rewrites the past. `evaluation`
+    is that walk if the caller already has it (evrp.dynamic.rolling.walk_plan,
+    which also knows about traffic, closed stations and the load on board).
     """
 
     def _coords(node_id: int) -> tuple[float, float]:
@@ -139,7 +142,7 @@ def build_vehicle_timeline(
             return "customer"
         return "station"
 
-    res = evaluate_route(
+    res = evaluation or evaluate_route(
         route, instance, energy_model, vehicle, stations,
         start_time_s=start_time_s, start_soc_kwh=start_soc_kwh,
     )

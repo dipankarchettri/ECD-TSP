@@ -25,7 +25,11 @@ export function plainOutcome(o: ReoptOutcome | null): { text: string; tone: 'goo
   const who = o.scope.length > 1 ? o.scope.map(vehicleName).join(', ') : o.vehicleId != null ? vehicleName(o.vehicleId) : 'the fleet'
   switch (o.reason) {
     case 'p0_direct':
-      return { text: `Slotted straight into ${who}'s route`, tone: 'good' }
+      return o.eventType === 'NEW_REQUEST'
+        ? { text: `Slotted straight into ${who}'s route`, tone: 'good' }
+        : { text: `Adjusted ${who}'s route directly`, tone: 'good' }
+    case 'rejected_request':
+      return { text: 'Turned down: no van could reach it in time', tone: 'warn' }
     case 'improved': {
       const delta = o.oldCost != null && o.newCost != null ? o.newCost - o.oldCost : null
       const pct = delta != null && o.oldCost ? Math.abs((100 * delta) / o.oldCost) : null
@@ -37,16 +41,13 @@ export function plainOutcome(o: ReoptOutcome | null): { text: string; tone: 'goo
     case 'not_worth_churn':
       return { text: `Kept ${who} on their current routes (a change would disrupt more than it saves)`, tone: 'neutral' }
     case 'ga_infeasible':
-      // A new order is inserted directly before the re-plan is attempted
-      // (reoptimise._apply_event_to_state), so it is still on a route.
-      return o.eventType === 'NEW_REQUEST'
-        ? { text: 'No on-time plan found; the order was added to the end of the nearest van\'s route', tone: 'warn' }
-        : { text: `No workable re-plan for ${who}; existing routes kept`, tone: 'warn' }
+      // Only in transcripts saved before December 2026.
+      return { text: `No workable re-plan for ${who}; existing routes kept`, tone: 'warn' }
     case 'no_affected_vehicle':
       // A cancelled customer that is no longer in any van's planned stops
       // has already been served (or is being served right now).
       return o.eventType === 'CUSTOMER_CANCEL'
-        ? { text: 'Already delivered, too late to cancel', tone: 'neutral' }
+        ? { text: 'Too late to cancel: delivered, or the van is almost there', tone: 'neutral' }
         : { text: 'No vehicle affected', tone: 'neutral' }
     default:
       return { text: o.reason, tone: 'neutral' }

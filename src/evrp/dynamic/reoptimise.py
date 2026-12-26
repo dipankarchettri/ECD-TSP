@@ -1,72 +1,57 @@
-"""The re-optimisation procedure (docs/05 sec 5.5).
+"""The response to one disruption (docs/05 sec 5.4-5.5).
 
-**Single-vehicle scope (P0/P1).** NEW_REQUEST, CUSTOMER_CANCEL, and
-STATION_OUTAGE (when it affects exactly one vehicle) resolve to one
-vehicle's own route, which is exactly the case
-`evrp.dynamic.subinstance.build_sub_instance`'s `depot_node_id` override
-supports. Every re-plan starts from `evrp.dynamic.rolling.plan_start`: the
-vehicle's last frozen node (executed or committed), the time it leaves it
-and its charge there, and only its `planned` nodes are re-solved. The
-caller advances the fleet to the event time first (`advance_fleet`); a
-vehicle that was never advanced re-plans from the depot at opening time.
+Two stages, the first the same for every policy:
 
-**Multi-vehicle scope (P2-P4) -- decomposed approximation, not a joint
-solve.** docs/05's own pseudocode builds one SubInstance across several
-vehicles, each with a different current position/SoC/time, and solves it
-jointly -- but `Split` encodes a single giant tour split into
-interchangeable, identical-start segments; it has no notion of "this
-segment belongs to vehicle k, which starts elsewhere." Giving it one would
-mean a per-vehicle-identity dimension in the DP, i.e. a heterogeneous-fleet
-VRP variant for the replan window -- and heterogeneous fleet is explicitly
-out of scope (docs/01 sec 1.3). Decision (explicit user call, see
-CLAUDE.md's deferred-features note): approximate P2-P4 as (1) a single
-greedy cheapest-insertion rebalance of every scoped vehicle's pooled
-customers across those same vehicles, using only real distances -- this is
-what actually captures "orphans/neighbours get reshuffled" -- followed by
-(2) an *independent* single-vehicle GA re-solve per vehicle (the same
-mechanism P1 uses, one per scoped vehicle, sharing the policy's total
-budget), then (3) one joint accept/reject test over the whole scope's
-total cost and total churn, so a rejected multi-vehicle replan leaves
-every vehicle's plan exactly as it was (rebalancing was only ever applied
-to local working copies until acceptance). This is a real approximation,
-not a joint optimum: customers can only move vehicle-to-vehicle in the
-initial greedy rebalance, never mid-GA.
+1. **Direct response.** The plan is made workable again at once: a new order
+   goes to the vehicle that can take it at the least extra cost without
+   making anyone late, or is rejected; a cancelled one is removed; charging
+   stops at a closed station are placed elsewhere or wait for it to reopen;
+   the customers of a broken-down vehicle are handed to others, late if need
+   be. This stage alone is policy P0.
+2. **Re-optimisation** over the policy's scope, within its time budget. The
+   result replaces the direct response only if it is better by more than the
+   cost of changing the plan (churn), so a rejected re-plan leaves a plan
+   that already accounts for the event.
 
-VEHICLE_BREAKDOWN (total) and TRAFFIC_SURGE are still not handled: a total
-breakdown's orphans now *can* flow through the same rebalance-then-replan
-path above (they're just customers pooled from a now-vehicleless route),
-but wiring the vehicle's BROKEN status and its own route's disposal is
-not implemented this session; TRAFFIC_SURGE needs duration-matrix
-mutation, which isn't implemented either. Both raise `NotImplementedError`.
+**Multi-vehicle scope (P2-P4) is a decomposed approximation, not a joint
+solve.** `Split` divides one giant tour into interchangeable segments that
+all start alike; vehicles on the road each have their own place, time,
+charge and load, which would be a heterogeneous fleet (out of scope, docs/01
+sec 1.3). So (1) customers are moved greedily between the scoped vehicles
+while that lowers the true cost, (2) each vehicle's own sequence is re-solved
+by the GA, and (3) the whole scope is accepted or rejected together.
+Customers can change vehicle in (1) only.
+
+SERVICE_OVERRUN is not handled (docs/05 sec 5.1 samples it per visit, not as
+an event).
 """
 
 from __future__ import annotations
 
-import dataclasses
 import time
 from dataclasses import dataclass
 
-from evrp.config import GAConfig
+from evrp.config import DynamicConfig, GAConfig, load_dynamic_config
+from evrp.domain.conditions import Slowdown
 from evrp.domain.entities import Instance, Vehicle
+from evrp.domain.state import VehicleStatus
 from evrp.dynamic.events import Event, EventType
 from evrp.dynamic.fleet_manager import FleetManager
-from evrp.dynamic.rolling import PlanStart, plan_start
+from evrp.dynamic.planner import TOL, Planner
+from evrp.dynamic.rolling import stop_vehicle, walk_plan
 from evrp.dynamic.stability import churn
-from evrp.dynamic.subinstance import build_sub_instance
-from evrp.dynamic.warmstart import _cheapest_insertion_position, build_seed_population
+from evrp.dynamic.warmstart import build_seed_population
 from evrp.ga.engine import run_ga
 from evrp.model.energy import EnergyModel
-from evrp.optimise.evaluator import compute_routes_cost
 from evrp.rng import make_rng
-
-KAPPA_CHURN = 1000.0  # weight on churn_edges in the acceptance test, docs/05 sec 5.5
-MIN_PER_VEHICLE_BUDGET_S = 0.2
 
 
 @dataclass
 class ReoptimiseOutcome:
     event: Event
     vehicle_id: int | None
+    # Whether the event led to a change that was kept: the re-plan for
+    # policies that re-optimise, the direct response for P0.
     accepted: bool
     reason: str
     wall_s: float
@@ -76,316 +61,235 @@ class ReoptimiseOutcome:
     scope: tuple[int, ...] = ()
     n_generations: int = 0
     n_evaluations: int = 0
+    # Every vehicle whose plan or timing the event changed, kept re-plan or not.
+    changed: tuple[int, ...] = ()
+    rejected: tuple[int, ...] = ()  # new orders turned down
+    unserved: tuple[int, ...] = ()  # promised customers nobody can reach
 
 
-def _apply_event_to_state(
-    event: Event, fleet: FleetManager, instance: Instance
-) -> tuple[int | None, int | None]:
-    """Mutate or peek `fleet`'s state for the event; return
-    (vehicle_id, station_id) -- station_id only set for STATION_OUTAGE
-    (excluded from the sub-instance). `vehicle_id` is the *initially*
-    affected vehicle used to anchor scope selection (docs/05 sec 5.4's
-    `_base_scope`); P2-P4 may then expand the scope to include others.
+# --------------------------------------------------------------------- #
+# Stage 1: direct response
+# --------------------------------------------------------------------- #
 
-    CUSTOMER_CANCEL is a peek, not a mutation, here: actually removing the
-    customer happens in `reoptimise()` only after `policy.scope()` has run
-    -- every scope policy other than P4 determines "affected" by checking
-    which vehicle currently has the customer planned
-    (`policies.affected_vehicles`), so removing it first would make every
-    policy see nobody holding it and silently collapse to a P0-style
-    direct removal regardless of the requested policy (a real bug this
-    ordering fixes -- found running the live-dashboard session, confirmed
-    by inspecting `reoptimise_outcome` messages: CUSTOMER_CANCEL events
-    always reported `reason="p0_direct"` under P1, even though P1 should
-    attempt a real single-vehicle re-solve).
-    """
-    if event.type == EventType.NEW_REQUEST:
-        customer_id = event.payload["customer_id"]
-        from evrp.dynamic.policies import _nearest_vehicle_to_request
 
-        vid = _nearest_vehicle_to_request(event, fleet.snapshot(), instance)
+@dataclass
+class _Response:
+    affected: set[int]  # vehicles the event concerns: the policy's anchor
+    rejected: tuple[int, ...] = ()
+
+
+def _hand_over(planner: Planner, orphans: list[int]) -> set[int]:
+    """Find another vehicle for each customer, the most urgent first."""
+    state, takers = planner.fleet.state, set()
+    by_deadline = sorted(
+        orphans, key=lambda c: (planner.instance.customers_by_id(c).tw_end, c))
+    for cid in by_deadline:
+        vid = planner.place(cid, must=True)
         if vid is None:
-            return None, None
-        fleet.add_pending_request(customer_id)
-        fleet.assign_pending_request(vid, customer_id)
-        return vid, None
-
-    if event.type == EventType.CUSTOMER_CANCEL:
-        customer_id = event.payload["customer_id"]
-        vid = fleet.find_vehicle_with_customer(customer_id)
-        return vid, None
-
-    if event.type == EventType.STATION_OUTAGE:
-        n_c = len(instance.customers)
-        station_id = 1 + n_c + event.payload["station_idx"]
-        affected = fleet.apply_station_outage(station_id)
-        vid = next(iter(affected), None)
-        return vid, station_id
-
-    if event.type in (EventType.VEHICLE_BREAKDOWN, EventType.TRAFFIC_SURGE):
-        raise NotImplementedError(
-            f"{event.type} is not implemented (breakdown vehicle disposal / "
-            "duration-matrix mutation) -- see reoptimise.py's docstring."
-        )
-
-    raise NotImplementedError(f"unhandled event type: {event.type!r}")
+            state.unserved.append(cid)
+        else:
+            takers.add(vid)
+    return takers
 
 
-def _remaining_cost(
-    start: PlanStart,
-    tail: list[int],
-    instance: Instance,
-    vehicle: Vehicle,
-    energy_model: EnergyModel | None,
-    config: GAConfig,
-) -> float:
-    """Cost of the not-yet-frozen part of one vehicle's route: from its
-    anchor, at its departure time and charge, through `tail`. Old and new
-    plans are both costed this way, so the acceptance test compares like
-    with like."""
-    return compute_routes_cost(
-        [[start.anchor, *tail]], instance, {s.id: s for s in instance.stations},
-        energy_model, vehicle, c_vehicle=config.c_vehicle,
-        start_time_s=start.depart_s, start_soc_kwh=start.soc_kwh,
-    )
+def _repair(planner: Planner, vid: int) -> set[int]:
+    """Make one vehicle's plan workable again after conditions changed.
+    Returns every vehicle whose plan changed."""
+    state = planner.fleet.state
+    vs = state.vehicles[vid]
+
+    def best() -> tuple[float, list[int]]:
+        tail = planner.start(vid).tail
+        options = [tail, planner.best_tail(vid, planner.customers(tail))]
+        return min((planner.cost(vid, t), t) for t in options)
+
+    before = list(vs.planned)
+    cost, tail = best()
+    # A station the vehicle is already committed to has closed: wait for it to
+    # reopen, or drive on without charging there.
+    if vs.committed_charge:
+        _route, res = walk_plan(
+            vs, state, planner.instance, planner.energy_model, planner.vehicle,
+            planner.stations)
+        planned_charge = dict(vs.committed_charge)
+        for k in planned_charge:
+            arrival = res.arrival_s[k + 1]
+            closed = state.conditions.usable_from(vs.committed[k], arrival) > arrival
+            if closed and arrival >= state.clock:
+                vs.committed_charge = {**vs.committed_charge, k: 0.0}
+        if vs.committed_charge != planned_charge:
+            planner.forget(vid)
+            skip_cost, skip_tail = best()
+            if skip_cost < cost:
+                tail = skip_tail
+            else:
+                vs.committed_charge = planned_charge
+                planner.forget(vid)
+
+    # Out of reach of any charger with everyone on board: leave customers out,
+    # the one that helps most first, until the rest can be driven.
+    dropped: list[int] = []
+    while planner.evaluate(vid, tail).cost.penalty_soc > TOL:
+        seq = planner.customers(tail)
+        if not seq:
+            state.stranded.append(vid)
+            tail = []
+            break
+        without = [
+            (planner.cost(vid, t), c, t) for c in seq
+            for t in [planner.best_tail(vid, [x for x in seq if x != c])]]
+        _cost, c, tail = min(without)
+        dropped.append(c)
+    planner.install(vid, tail)
+    changed = {vid} if vs.planned != before else set()
+    return changed | _hand_over(planner, dropped)
 
 
-def _replan_one_vehicle(
-    vid: int,
-    start: PlanStart,
-    customer_ids: set[int],
-    incumbent_order_full_ids: list[int],
-    instance: Instance,
-    vehicle: Vehicle,
-    energy_model: EnergyModel | None,
-    config: GAConfig,
-    seed: int,
-    budget_s: float,
-    excluded_station_id: int | None,
-    event: Event,
-) -> tuple[list[int], float, int, int] | None:
-    """Re-solve one vehicle's remaining route over `customer_ids`, starting
-    from `start` (its last frozen node, departure time and state of charge,
-    docs/05 sec 5.5). Returns (new_tail, new_cost, generations,
-    n_evaluations) -- new_tail in full-instance node ids, ending at the
-    depot, to be installed as `start.keep + new_tail` -- or None if the GA
-    found no feasible routing.
+def _respond(event: Event, planner: Planner) -> _Response:
+    fleet, instance = planner.fleet, planner.instance
+    state, now = fleet.state, max(event.time, planner.fleet.state.clock)
+    kind, load = event.type, event.payload
 
-    A vehicle with zero remaining customers just heads back to the depot
-    (or stays there), not an infeasibility -- handled directly, no GA call.
-    """
-    if not customer_ids:
-        new_tail = [] if start.anchor == 0 else [0]
-        new_cost = _remaining_cost(
-            start, new_tail, instance, vehicle, energy_model, config,
-        )
-        return new_tail, new_cost, 0, 0
+    if kind == EventType.NEW_REQUEST:
+        cid = load["customer_id"]
+        if cid in state.pending_requests:
+            state.pending_requests.remove(cid)
+        if not planner.active:
+            state.pending_requests.append(cid)
+            return _Response(set())
+        vid = planner.place(cid, must=False)
+        if vid is None:
+            state.rejected.append(cid)
+            return _Response(set(), rejected=(cid,))
+        return _Response({vid})
 
-    sub_instance, node_map = build_sub_instance(
-        instance,
-        customer_ids,
-        excluded_station_ids=(
-            {excluded_station_id} if excluded_station_id is not None else None
-        ),
-        depot_node_id=start.anchor,
-        depot_tw_start_s=start.depart_s,
-    )
-    sub_stations = {s.id: s for s in sub_instance.stations}
-    all_customer_ids = [c.id for c in sub_instance.customers]
-    # The sub-instance's routes start from the anchor with whatever charge
-    # the vehicle has left there, not a fresh morning battery.
-    sub_vehicle = dataclasses.replace(
-        vehicle, soc_init_frac=start.soc_kwh / vehicle.capacity_kwh,
-    )
+    if kind == EventType.CUSTOMER_CANCEL:
+        cid = load["customer_id"]
+        if cid in state.unserved:
+            state.unserved.remove(cid)
+            state.cancelled.append(cid)
+            return _Response(set())
+        vid = fleet.cancel_customer(cid)
+        if vid is None:  # served, or too close to call off
+            return _Response(set())
+        planner.forget(vid)
+        kept = planner.start(vid).tail
+        fresh = planner.best_tail(vid, planner.customers(kept))
+        planner.install(vid, min((kept, fresh), key=lambda t: planner.cost(vid, t)))
+        return _Response({vid})
 
-    incumbent_order = [
-        node_map.old_to_new[n] for n in incumbent_order_full_ids if n in customer_ids
-    ]
+    if kind == EventType.STATION_OUTAGE:
+        sid = 1 + planner.n_customers + load["station_idx"]
+        until = now + load.get("duration_s", planner.dynamic.outage_duration_s)
+        affected = fleet.apply_station_outage(sid, now, until)
+        planner.forget()
+        changed = set()
+        for vid in sorted(affected):
+            changed |= _repair(planner, vid)
+        return _Response(affected | changed)
 
-    rng = make_rng(seed, f"reoptimise:{vid}:{event.type}:{event.time}")
-    seed_population = build_seed_population(
-        incumbent_order, all_customer_ids, sub_instance, sub_vehicle,
-        energy_model, rng, mu=config.population_size,
-    )
+    if kind == EventType.VEHICLE_BREAKDOWN:
+        vid = load["vehicle_id"]
+        vs = state.vehicles.get(vid)
+        if vs is None or vid not in planner.active:
+            return _Response(set())
+        if load.get("severity") == "total":
+            orphans = stop_vehicle(
+                vs, state, instance, planner.energy_model, planner.vehicle,
+                planner.stations)
+            planner.forget(vid)
+            return _Response({vid} | _hand_over(planner, orphans))
+        until = now + load.get("duration_s", planner.dynamic.partial_breakdown_s)
+        slow = Slowdown(
+            now, until, 1.0 / planner.dynamic.partial_breakdown_speed, vehicle_id=vid)
+        state.conditions = state.conditions.slow_down(slow)
+        planner.forget(vid)
+        return _Response({vid} | _repair(planner, vid))
 
-    sub_config = config.model_copy(update={"budget_seconds": budget_s})
-    routes_new, _cost, gens, evals, _diag = run_ga(
-        sub_instance, sub_vehicle, energy_model, sub_stations, sub_config,
-        seed=seed, seed_population=seed_population,
-    )
-    if not routes_new:
-        return None
+    if kind == EventType.TRAFFIC_SURGE:
+        nodes = load.get("nodes")
+        before = {
+            v: planner.evaluate(v, planner.start(v).tail).cost.penalty_tw
+            for v in planner.active}
+        state.conditions = state.conditions.slow_down(Slowdown(
+            now, now + load["duration_s"], load["multiplier"],
+            None if nodes is None else frozenset(nodes)))
+        planner.forget()
+        # Only where it makes someone late: re-planning on every jam would
+        # thrash (docs/05 sec 5.5).
+        affected = {
+            v for v, late in before.items()
+            if planner.evaluate(v, planner.start(v).tail).cost.penalty_tw
+            > late + planner.dynamic.replan_lateness_s}
+        for vid in sorted(affected):
+            affected = affected | _repair(planner, vid)
+        return _Response(affected)
 
-    # Split is unconstrained-fleet (deferred feature, CLAUDE.md's "Hard
-    # fleet-size cap"): it may decide 2+ routes are cheaper even though
-    # this scope has exactly one real vehicle. Chain them into one trip
-    # (drop the intermediate returns to node 0) rather than silently
-    # fabricating vehicles the scope doesn't have. Node 0 of the
-    # sub-instance is the anchor on the way out and the real depot on the
-    # way back, so every route's interior is taken and the depot appended.
-    new_tail = [
-        node_map.new_to_old[n] for r in routes_new for n in r[1:-1]
-    ] + [0]
-    new_cost = _remaining_cost(
-        start, new_tail, instance, vehicle, energy_model, config,
-    )
-    return new_tail, new_cost, gens, evals
-
-
-def _insertion_delta(
-    order: list[int], new_id: int, pos: int, instance: Instance
-) -> float:
-    dist = instance.distance_m
-    nodes = [0, *order, 0]
-    a, b = nodes[pos], nodes[pos + 1]
-    return float(dist[a, new_id]) + float(dist[new_id, b]) - float(dist[a, b])
+    raise NotImplementedError(f"unhandled event type: {kind!r}")
 
 
-def _rebalance_pool(
-    scope: list[int], fleet: FleetManager, instance: Instance
+# --------------------------------------------------------------------- #
+# Stage 2: re-optimisation of the scope
+# --------------------------------------------------------------------- #
+
+
+def rebalance(
+    planner: Planner, tails: dict[int, list[int]], deadline: float,
 ) -> dict[int, list[int]]:
-    """Greedy cheapest-insertion rebalance of every scoped vehicle's pooled
-    customers across those same vehicles (docs/05 sec 5.4's "orphans
-    redistributed within the scope" / "k spatially closest" intent,
-    approximated without a joint multi-vehicle solve -- see module
-    docstring). Distance-only, deterministic given the pool's sorted order.
-
-    Seeded with each vehicle's own incumbent assignment, not built from
-    scratch: a customer only moves to a different scope vehicle when doing
-    so is strictly cheaper than its own vehicle's best re-insertion of it.
-    Without that anchor, comparing marginal-insertion-cost against routes
-    that all start *empty* snowballs -- a vehicle that wins one early
-    customer has more candidate insertion points for the next one too, so
-    repeated events concentrate the whole scope's customers onto whichever
-    1-2 vehicles won early, emptying the rest to bare depot round trips.
-    Found running the live dashboard: 15 of 18 vehicles ended a session at
-    a 2-stop (depot-only) plan after a handful of P2 events, ~90 of 100
-    customers piled onto the other 3.
-
-    Every customer's move/stay decision is made against the *original*
-    incumbent partition, not against other customers' in-progress moves --
-    deciding against a route that is itself being mutated mid-pass makes
-    the outcome depend on sort order in confusing, non-local ways (moving
-    customer A can make it look cheap for unrelated customer B to follow
-    it, which was itself an artifact, not a real rebalancing need).
-    """
-    n_customers = len(instance.customers)
-    state = fleet.snapshot()
-
-    original: dict[int, list[int]] = {
-        vid: [n for n in state.vehicles[vid].planned if 0 < n <= n_customers]
-        for vid in scope
-    }
-    owner = {n: vid for vid, ns in original.items() for n in ns}
-
-    assignment = dict(owner)
-    for cid in sorted(owner):
-        home_vid = owner[cid]
-        home_route = [n for n in original[home_vid] if n != cid]
-        home_pos = _cheapest_insertion_position(home_route, cid, instance)
-        best_vid = home_vid
-        best_delta = _insertion_delta(home_route, cid, home_pos, instance)
-
-        for vid in scope:
-            if vid == home_vid:
-                continue
-            pos = _cheapest_insertion_position(original[vid], cid, instance)
-            delta = _insertion_delta(original[vid], cid, pos, instance)
-            if delta < best_delta:
-                best_vid, best_delta = vid, delta
-
-        assignment[cid] = best_vid
-
-    routes: dict[int, list[int]] = {vid: [] for vid in scope}
-    for cid in sorted(assignment):
-        vid = assignment[cid]
-        pos = _cheapest_insertion_position(routes[vid], cid, instance)
-        routes[vid].insert(pos, cid)
-    return routes
+    """Move customers between these vehicles, one at a time, while a move
+    lowers the cost of the plan as evaluated (windows, charge, load and the
+    vehicles' own starts included). Stops at a local optimum or at `deadline`
+    (perf_counter time)."""
+    tails = {vid: list(t) for vid, t in tails.items()}
+    moved = True
+    while moved:
+        moved = False
+        for home in sorted(tails):
+            for cid in planner.customers(tails[home]):
+                if time.perf_counter() >= deadline:
+                    return tails
+                rest = planner.best_tail(
+                    home, [c for c in planner.customers(tails[home]) if c != cid])
+                gain = planner.cost(home, tails[home]) - planner.cost(home, rest)
+                best = None
+                for vid in tails:
+                    if vid == home:
+                        continue
+                    found = planner.insertion(vid, cid, tails[vid], must=True)
+                    if found and (best is None or found[0] < best[0]):
+                        best = (*found, vid)
+                if best is not None and best[0] < gain - TOL:
+                    tails[home], tails[best[2]] = rest, best[1]
+                    moved = True
+    return tails
 
 
-def _reoptimise_multi(
+def _resolve_sequence(
+    planner: Planner, vid: int, tail: list[int], budget_s: float, seed: int,
     event: Event,
-    fleet: FleetManager,
-    scope: set[int],
-    instance: Instance,
-    vehicle: Vehicle,
-    energy_model: EnergyModel | None,
-    config: GAConfig,
-    seed: int,
-    budget_total: float,
-    excluded_station_id: int | None,
-    t0: float,
-) -> ReoptimiseOutcome:
-    scope_list = sorted(scope)
-    state = fleet.snapshot()
-    stations = {s.id: s for s in instance.stations}
-    old_planned = {vid: list(state.vehicles[vid].planned) for vid in scope_list}
-    starts = {
-        vid: plan_start(state.vehicles[vid], instance, energy_model, vehicle, stations)
-        for vid in scope_list
-    }
-    old_cost_total = sum(
-        _remaining_cost(starts[vid], starts[vid].tail, instance, vehicle,
-                        energy_model, config)
-        for vid in scope_list
-    )
-
-    rebalanced = _rebalance_pool(scope_list, fleet, instance)
-    per_vehicle_budget = max(budget_total / len(scope_list), MIN_PER_VEHICLE_BUDGET_S)
-
-    new_planned: dict[int, list[int]] = {}
-    new_cost_total = 0.0
-    total_gens = 0
-    total_evals = 0
-    for vid in scope_list:
-        result = _replan_one_vehicle(
-            vid, starts[vid], set(rebalanced[vid]),
-            rebalanced[vid], instance, vehicle, energy_model, config, seed,
-            per_vehicle_budget, excluded_station_id, event,
-        )
-        if result is None:
-            return ReoptimiseOutcome(
-                event=event, vehicle_id=vid, accepted=False,
-                reason="ga_infeasible", wall_s=time.perf_counter() - t0,
-                old_cost=old_cost_total, scope=tuple(scope_list),
-            )
-        new_tail, new_cost, gens, evals = result
-        new_planned[vid] = starts[vid].keep + new_tail
-        new_cost_total += new_cost
-        total_gens += gens
-        total_evals += evals
-
-    scope_customer_ids = {
-        n for vid in scope_list for n in old_planned[vid]
-        if 0 < n <= len(instance.customers)
-    }
-    churn_metrics = churn(
-        instance,
-        [old_planned[vid] for vid in scope_list],
-        [new_planned[vid] for vid in scope_list],
-        scope_customer_ids,
-    )
-    accept = new_cost_total + KAPPA_CHURN * churn_metrics["edges"] < old_cost_total
-
-    if accept:
-        for vid in scope_list:
-            fleet.replace_vehicle_plan(vid, new_planned[vid])
-        fleet.assert_no_customer_concentration(
-            {c.id for c in instance.customers}
-        )
-        return ReoptimiseOutcome(
-            event=event, vehicle_id=scope_list[0], accepted=True, reason="improved",
-            wall_s=time.perf_counter() - t0, churn=churn_metrics,
-            old_cost=old_cost_total, new_cost=new_cost_total, scope=tuple(scope_list),
-            n_generations=total_gens, n_evaluations=total_evals,
-        )
-    return ReoptimiseOutcome(
-        event=event, vehicle_id=scope_list[0], accepted=False, reason="not_worth_churn",
-        wall_s=time.perf_counter() - t0, churn=churn_metrics,
-        old_cost=old_cost_total, new_cost=new_cost_total, scope=tuple(scope_list),
-        n_generations=total_gens, n_evaluations=total_evals,
-    )
+) -> tuple[list[int], int, int]:
+    """GA re-solve of one vehicle's own customers, warm-started from `tail`.
+    Returns (tail, generations, evaluations); never worse than `tail`."""
+    seq = planner.customers(tail)
+    if len(seq) < 2:
+        return tail, 0, 0
+    # Someone already bound to be late may be served as late as now, not later.
+    res = planner.evaluate(vid, tail)
+    late = {n: a + TOL for n, a in zip(tail, res.arrival_s[1:], strict=True)}
+    sub, nodes, vehicle, model = planner.sub_problem(vid, frozenset(seq), late)
+    config = planner.config.model_copy(update=dict(
+        budget_seconds=budget_s, max_vehicles=1, fleet_reduction_evals=0))
+    seeds = build_seed_population(
+        [nodes.old_to_new[c] for c in seq], [c.id for c in sub.customers], sub,
+        vehicle, model, make_rng(seed, f"reoptimise:{vid}:{event.type}:{event.time}"),
+        mu=config.population_size)
+    routes, _cost, gens, evals, diag = run_ga(
+        sub, vehicle, model, {s.id: s for s in sub.stations}, config, seed=seed,
+        seed_population=seeds)
+    if len(routes) != 1 or diag["unserved"]:
+        return tail, gens, evals
+    new = [nodes.new_to_old[n] for n in routes[0][1:-1]] + [0]
+    return min((tail, new), key=lambda t: planner.cost(vid, t)), gens, evals
 
 
 def reoptimise(
@@ -398,83 +302,67 @@ def reoptimise(
     stations: dict[int, object],
     config: GAConfig,
     seed: int,
+    dynamic: DynamicConfig | None = None,
 ) -> ReoptimiseOutcome:
-    """Re-optimise the vehicle(s) affected by `event` (docs/05 sec 5.5).
-
-    Scope size 0 (P0): the direct insertion/removal already performed by
-    `_apply_event_to_state` *is* the whole response, no GA call.
-    Scope size 1 (P1): single-vehicle re-solve (exact, not an approximation).
-    Scope size >1 (P2-P4): decomposed rebalance-then-replan approximation,
-    see module docstring.
-    """
+    """Respond to `event` (see module docstring). The caller advances the
+    fleet to the event's time first (evrp.dynamic.rolling.advance_fleet)."""
     t0 = time.perf_counter()
+    dynamic = dynamic or load_dynamic_config()
+    state = fleet.state
+    planner = Planner(fleet, instance, vehicle, energy_model, config, dynamic)
+    plans_before = {vid: list(vs.planned) for vid, vs in state.vehicles.items()}
+    unserved_before = set(state.unserved)
 
-    vehicle_id, excluded_station_id = _apply_event_to_state(event, fleet, instance)
-    if vehicle_id is None:
+    response = _respond(event, planner)
+
+    def outcome(vid, accepted, reason, **extra) -> ReoptimiseOutcome:
+        moved = {
+            v for v, plan in plans_before.items() if state.vehicles[v].planned != plan}
         return ReoptimiseOutcome(
-            event=event, vehicle_id=None, accepted=False,
-            reason="no_affected_vehicle", wall_s=time.perf_counter() - t0,
-        )
+            event=event, vehicle_id=vid, accepted=accepted, reason=reason,
+            wall_s=time.perf_counter() - t0,
+            changed=tuple(sorted(moved | response.affected)),
+            rejected=response.rejected,
+            unserved=tuple(sorted(set(state.unserved) - unserved_before)), **extra)
 
-    scope = policy.scope(event, fleet.snapshot())
+    if response.rejected:
+        return outcome(None, False, "rejected_request")
+    if not response.affected:
+        return outcome(None, False, "no_affected_vehicle")
+    first = event.payload.get("vehicle_id", min(response.affected))
 
-    if event.type == EventType.CUSTOMER_CANCEL:
-        # Only now, after scope is resolved against the pre-removal state
-        # (see _apply_event_to_state's docstring): actually remove it.
-        fleet.cancel_customer(event.payload["customer_id"])
-
+    scope = sorted(
+        set(policy.scope(event, state, response.affected)) & set(planner.active))
     if not scope:
-        return ReoptimiseOutcome(
-            event=event, vehicle_id=vehicle_id, accepted=True,
-            reason="p0_direct", wall_s=time.perf_counter() - t0,
-        )
+        return outcome(first, True, "p0_direct")
+    if state.vehicles[first].status == VehicleStatus.BROKEN:
+        first = scope[0]
 
-    budget_total = policy.budget_seconds(event)
+    old = {vid: planner.start(vid).tail for vid in scope}
+    old_cost = sum(planner.cost(vid, t) for vid, t in old.items())
+    budget = policy.budget_seconds(event)
+    new = old
     if len(scope) > 1:
-        return _reoptimise_multi(
-            event, fleet, scope, instance, vehicle, energy_model, config,
-            seed, budget_total, excluded_station_id, t0,
-        )
+        new = rebalance(planner, old, t0 + dynamic.rebalance_share * budget)
+    per_vehicle = max(
+        (budget - (time.perf_counter() - t0)) / len(scope),
+        dynamic.min_vehicle_budget_s)
+    gens = evals = 0
+    solved: dict[int, list[int]] = {}
+    for vid in scope:
+        solved[vid], g, e = _resolve_sequence(
+            planner, vid, new[vid], per_vehicle, seed, event)
+        gens, evals = gens + g, evals + e
 
-    vid = next(iter(scope))
-    state = fleet.snapshot()
-    vs = state.vehicles[vid]
-    old_planned = list(vs.planned)
-    start = plan_start(
-        vs, instance, energy_model, vehicle, {s.id: s for s in instance.stations},
-    )
-    old_cost = _remaining_cost(
-        start, start.tail, instance, vehicle, energy_model, config,
-    )
-
-    scope_customer_ids = {n for n in start.tail if 0 < n <= len(instance.customers)}
-    result = _replan_one_vehicle(
-        vid, start, scope_customer_ids, start.tail,
-        instance, vehicle, energy_model, config, seed, budget_total,
-        excluded_station_id, event,
-    )
-    if result is None:
-        return ReoptimiseOutcome(
-            event=event, vehicle_id=vid, accepted=False, reason="ga_infeasible",
-            wall_s=time.perf_counter() - t0, old_cost=old_cost, scope=(vid,),
-        )
-    new_tail, new_cost, gens, evals = result
-    new_planned = start.keep + new_tail
-
-    churn_metrics = churn(instance, [old_planned], [new_planned], scope_customer_ids)
-    accept = new_cost + KAPPA_CHURN * churn_metrics["edges"] < old_cost
-
+    new_cost = sum(planner.cost(vid, t) for vid, t in solved.items())
+    changes = churn(
+        instance, [old[v] for v in scope], [solved[v] for v in scope],
+        {c for t in old.values() for c in planner.customers(t)})
+    accept = new_cost + dynamic.kappa_churn * changes["edges"] < old_cost
     if accept:
-        fleet.replace_vehicle_plan(vid, new_planned)
-        return ReoptimiseOutcome(
-            event=event, vehicle_id=vid, accepted=True, reason="improved",
-            wall_s=time.perf_counter() - t0, churn=churn_metrics,
-            old_cost=old_cost, new_cost=new_cost, scope=(vid,),
-            n_generations=gens, n_evaluations=evals,
-        )
-    return ReoptimiseOutcome(
-        event=event, vehicle_id=vid, accepted=False, reason="not_worth_churn",
-        wall_s=time.perf_counter() - t0, churn=churn_metrics,
-        n_generations=gens, n_evaluations=evals,
-        old_cost=old_cost, new_cost=new_cost, scope=(vid,),
-    )
+        for vid in scope:
+            planner.install(vid, solved[vid])
+    return outcome(
+        first, accept, "improved" if accept else "not_worth_churn",
+        churn=changes, old_cost=old_cost, new_cost=new_cost, scope=tuple(scope),
+        n_generations=gens, n_evaluations=evals)

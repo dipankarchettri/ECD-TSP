@@ -5,7 +5,9 @@ from __future__ import annotations
 from pathlib import Path
 
 import yaml
-from pydantic import BaseModel, ValidationError, model_validator
+from pydantic import BaseModel, ConfigDict, ValidationError, model_validator
+
+from evrp.paths import project_root
 
 
 class VehicleConfig(BaseModel):
@@ -137,6 +139,36 @@ class GAConfig(BaseModel):
     # of picking the nearest reachable one. Off by default: min-detour is
     # cheaper and dual-guided repair needs a solved LP per attempt.
     use_dual_guided_repair: bool = False
+
+
+class DynamicConfig(BaseModel):
+    """The dynamic layer's parameters. No defaults here: configs/dynamic.yaml
+    holds and explains every value."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    commit_horizon_s: float
+    wait_first: bool
+    policy_budget_s: dict[str, float]
+    p2_neighbours: int
+    p3_radius_km: float
+    rebalance_share: float
+    min_vehicle_budget_s: float
+    kappa_churn: float
+    lateness_weight: float
+    shortfall_weight: float
+    overload_weight: float
+    outage_duration_s: float
+    partial_breakdown_speed: float
+    partial_breakdown_s: float
+    surge_area_share: float
+    replan_lateness_s: float
+
+
+def load_dynamic_config(**overrides) -> DynamicConfig:
+    """configs/dynamic.yaml, with single keys overridden."""
+    raw = yaml.safe_load((project_root() / "configs/dynamic.yaml").read_text())
+    return DynamicConfig(**{**raw, **overrides})
 
 
 class SimulatorConfig(BaseModel):

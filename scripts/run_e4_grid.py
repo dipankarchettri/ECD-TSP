@@ -1,4 +1,6 @@
-"""E4 -- RQ2: re-optimisation scope x disruption intensity (docs/08 sec
+"""SUPERSEDED by scripts/run_e4.py; kept for the record of the first E4.
+
+E4 -- RQ2: re-optimisation scope x disruption intensity (docs/08 sec
 E4, Week 12). See configs/experiment/e4_dynamic_grid.yaml for the scoped-
 down grid design and why it differs from the full 1800-run spec.
 

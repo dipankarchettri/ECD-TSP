@@ -16,6 +16,7 @@ from typing import Protocol
 import numpy as np
 
 from evrp.config import ObjectiveWeights
+from evrp.domain.conditions import Conditions
 from evrp.domain.entities import Arc, Instance, Station, Vehicle
 from evrp.domain.interfaces import Context, Evaluation
 from evrp.domain.solution import CostBreakdown
@@ -193,6 +194,9 @@ def evaluate_route(
     charge_weights: CostWeights | None = None,
     start_time_s: float | None = None,
     start_soc_kwh: float | None = None,
+    start_payload_kg: float = 0.0,
+    fixed_charge_kwh: Mapping[int, float] | None = None,
+    conditions: Conditions | None = None,
 ) -> EvaluationResult:
     """Walk a route, tracking SoC, payload, time, and capacity.
 
@@ -221,6 +225,11 @@ def evaluate_route(
         opens, with soc_init. A rolling-horizon re-plan instead starts at
         the vehicle's last frozen node, at its departure time and state of
         charge (docs/05 sec 5.5 start_time / start_soc).
+    start_payload_kg : load on board at that point.
+    fixed_charge_kwh : position -> kWh for stops whose charge is already
+        decided. 0 means drive on without waiting for the station.
+    conditions : slow roads and closed stations (docs/05 sec 5.1). Energy
+        use and charge amounts are those of the undisturbed leg.
     charge_weights : priced as kwh * (station.price + charge_weights.degradation),
         matching solve_charging_lp's identical formula. Populates
         cost.battery (docs/09_ga_code_audit.md previously flagged this
@@ -231,7 +240,8 @@ def evaluate_route(
     """
     if charge_policy == "idle":
         args = (route_nodes, instance, energy_model, vehicle, stations)
-        rest = (charge_weights, start_time_s, start_soc_kwh)
+        rest = (charge_weights, start_time_s, start_soc_kwh, start_payload_kg,
+                fixed_charge_kwh, conditions)
         plain = evaluate_route(*args, "greedy", *rest)
         if energy_model is None or sum(n in stations for n in route_nodes) < 2:
             return plain
@@ -259,7 +269,8 @@ def evaluate_route(
     )
     soc_min_kwh = vehicle.soc_min_frac * vehicle.capacity_kwh
     soc_max_kwh = vehicle.soc_max_frac * vehicle.capacity_kwh
-    payload_kg = 0.0
+    payload_kg = start_payload_kg
+    fixed = fixed_charge_kwh or {}
     plan_temp_c = planning_temperature_c(instance, energy_model)
 
     dist = instance.distance_m
@@ -340,13 +351,17 @@ def evaluate_route(
             soc_kwh = soc_min_kwh
 
         # ---- Time window propagation: earliest-feasible schedule ----
-        arrival = depart + arc_dur
+        arrival = depart + (
+            arc_dur if conditions is None
+            else conditions.travel_time(prev, curr, depart, arc_dur))
 
         arrivals.append(arrival)
         if curr == 0:
             # Return to depot: no service, just check lateness against close.
             TW += max(0.0, arrival - instance.depot.tw_end_s)
-            route_time = arrival
+            # A second trip starts empty, once the vehicle is back.
+            route_time = depart = arrival
+            payload_kg = 0.0
             soc_arrival.append(soc_kwh)
             departures.append(arrival)
             continue
@@ -355,10 +370,16 @@ def evaluate_route(
             # Station node: wait for window, refuel, then depart.
             sta = stations[curr]
             start = max(arrival, sta.tw_start_s)
+            if conditions is not None:
+                start = conditions.usable_from(curr, start)
+            if fixed.get(pos) == 0.0:
+                start = arrival
             TW += max(0.0, start - sta.tw_end_s)
 
             if energy_model is None:
                 charge = 0.0
+            elif pos in fixed:
+                charge = min(fixed[pos], soc_max_kwh - soc_kwh)
             elif charge_policy == "full":
                 charge = soc_max_kwh - soc_kwh
             else:

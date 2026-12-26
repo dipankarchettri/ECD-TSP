@@ -1,0 +1,62 @@
+# E4 / RQ2: how much of the fleet should be re-planned after a disruption?
+#   python scripts/run_e4.py --config configs/experiment/e4_dynamic.yaml
+#
+# Every policy faces the same initial plan and the same disruptions for a
+# given (instance, intensity, seed), so differences are paired. Replaces
+# e4_dynamic_grid.yaml, whose results (results/e4_dynamic_grid.parquet) are
+# invalid: see docs/05 sec 5.8.
+#
+# Reduced from the full design of docs/08 (30 seeds, 3 intensities, 4 degrees
+# of dynamism) to what fits in a few hours. Constant-rate energy keeps RQ2
+# apart from RQ3.
+
+# 25 kWh vans never need to charge here; the 5 kWh variant does.
+instances:
+  - data/instances/bengaluru_n100_seed42.json
+  - data/instances/bengaluru_n100_seed42_cap5.json
+constant_rate_kwh_per_km: 0.15
+held_out_fraction: 0.15
+output: results/e4_dynamic_2026-12
+
+seeds: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+# Time budgets are wall-clock: no more workers than idle cores.
+workers: 2
+
+# name: scope policy and configs/dynamic.yaml keys to change
+policies:
+  P0: { scope: P0 }
+  P1: { scope: P1 }
+  P2: { scope: P2 }
+  P3: { scope: P3 }
+  P4: { scope: P4 }
+  P0-wait: { scope: P0, dynamic: { wait_first: true } }
+  P2-wait: { scope: P2, dynamic: { wait_first: true } }
+  P4-wait: { scope: P4, dynamic: { wait_first: true } }
+
+# Events per hour over the whole fleet (docs/05 sec 5.2). Cancellations are
+# not calibrated there; they are set about as rare as station outages.
+intensities:
+  medium:
+    disruption_rate: 2.0
+    customer_cancel_rate: 0.3
+    station_outage_rate: 0.2
+    breakdown_rate: 0.1
+    traffic_surge_rate: 0.5
+  high:
+    disruption_rate: 5.0
+    customer_cancel_rate: 0.6
+    station_outage_rate: 0.5
+    breakdown_rate: 0.3
+    traffic_surge_rate: 1.0
+
+ga:  # as tuned for E2; the budget is that of the initial plan
+  budget_seconds: 30
+  population_size: 10
+  offspring_per_generation: 20
+  use_local_search: true
+  p_ls: 0.30
+  use_biased_fitness: true
+  n_elite: 4
+  n_close: 3
+  fleet_reduction_evals: 1000
+  p_ruin: 0.80

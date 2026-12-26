@@ -1,11 +1,10 @@
 """Fleet state manager — the executed/committed/planned invariants
 (.claude/rules/dynamic.md, docs/02 sec 2.6).
 
-Invariants 1 and 2 are checked on every commit. Invariant 3 (SoC bounds on
-the executed prefix) still requires the simulator to actually execute
-arcs (position/SoC interpolation, docs/05 sec 5.3), which remains future
-work. Invariant 4 (committed nodes immutable across a re-optimisation) is
-enforced structurally now: `replace_vehicle_plan` only ever overwrites
+Invariants 1 and 2 are checked by `assert_invariants`, invariant 3 (SoC
+bounds on the executed prefix) on the finished run by
+`evrp.dynamic.kpi.check_run`. Invariant 4 (committed nodes immutable across
+a re-optimisation) is enforced structurally: `replace_vehicle_plan` only ever overwrites
 one vehicle's `planned` list, never its `executed`/`committed` prefix or
 any other vehicle's state -- see docs/05 sec 5.5's single-vehicle P1
 re-optimisation loop in `evrp.dynamic.reoptimise`.
@@ -71,21 +70,6 @@ class FleetManager:
     def add_pending_request(self, customer_id: int) -> None:
         self.state.pending_requests.append(customer_id)
 
-    def assign_pending_request(self, vehicle_id: int, customer_id: int) -> None:
-        """Move a pending customer into a vehicle's plan, just before its
-        final return to the depot (node id 0)."""
-        vs = self.state.vehicles[vehicle_id]
-        planned = list(vs.planned)
-        if planned and planned[-1] == 0:
-            planned.insert(-1, customer_id)
-        else:
-            # Nothing left to re-plan (the return to the depot is already
-            # executed or committed): a fresh trip out and back.
-            planned.extend([customer_id, 0])
-        vs.planned = planned
-        if customer_id in self.state.pending_requests:
-            self.state.pending_requests.remove(customer_id)
-
     def find_vehicle_with_customer(self, customer_id: int) -> int | None:
         """Peek (no mutation): which vehicle currently has `customer_id`
         planned, or None. Used to resolve a CUSTOMER_CANCEL event's scope
@@ -110,14 +94,17 @@ class FleetManager:
                 return vid
         return None
 
-    def apply_station_outage(self, station_id: int) -> set[int]:
-        """Mark a station OUT_OF_SERVICE; return vehicles with a planned
-        stop there."""
+    def apply_station_outage(
+        self, station_id: int, start_s: float, end_s: float,
+    ) -> set[int]:
+        """Close a station until end_s; return the vehicles still due there."""
         self.state.station_status[station_id] = StationStatus.OUT_OF_SERVICE
+        self.state.conditions = self.state.conditions.close_station(
+            station_id, start_s, end_s)
         return {
             vid
             for vid, vs in self.state.vehicles.items()
-            if station_id in vs.planned
+            if station_id in vs.committed or station_id in vs.planned
         }
 
     def assert_invariants(self, customer_ids: set[int]) -> None:
@@ -125,7 +112,8 @@ class FleetManager:
 
         1. executed is a prefix of the previous plan and never shrinks.
         2. Every customer is in exactly one of: some vehicle's
-           executed/committed/planned, pending_requests, or unserved.
+           executed/committed/planned, pending_requests, cancelled, rejected
+           or unserved.
         """
         for vid, vs in self.state.vehicles.items():
             # Compare against the executed list itself, not a membership
@@ -149,7 +137,8 @@ class FleetManager:
             r["id"] if isinstance(r, dict) else r
             for r in self.state.pending_requests
         }
-        accounted_for = pending_ids | set(self.state.cancelled)
+        accounted_for = pending_ids.union(
+            self.state.cancelled, self.state.rejected, self.state.unserved)
         missing = customer_ids - seen.keys() - accounted_for
         duplicated = {node for node, count in seen.items() if count > 1}
         if missing:

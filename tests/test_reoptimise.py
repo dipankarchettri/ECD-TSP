@@ -3,16 +3,19 @@
 
 from __future__ import annotations
 
+import math
+
 import numpy as np
 import pytest
 
-from evrp.config import GAConfig
+from evrp.config import GAConfig, load_dynamic_config
 from evrp.data.benchmark import parse_schneider
 from evrp.domain.entities import Customer, Depot, Instance, LatLon, Vehicle
 from evrp.dynamic.events import Event, EventType
 from evrp.dynamic.fleet_manager import FleetManager
+from evrp.dynamic.planner import Planner
 from evrp.dynamic.policies import build_policy
-from evrp.dynamic.reoptimise import _rebalance_pool, reoptimise
+from evrp.dynamic.reoptimise import rebalance, reoptimise
 from evrp.dynamic.subinstance import build_sub_instance
 from evrp.ga.engine import run_ga
 from evrp.model.energy import AbstractUnitRateModel
@@ -33,6 +36,11 @@ def _config() -> GAConfig:
     return GAConfig(
         population_size=10, offspring_per_generation=15, budget_seconds=2.0,
     )
+
+
+def _quick():
+    return load_dynamic_config(
+        policy_budget_s=dict(P0=0.0, P1=0.5, P2=1.0, P3=1.0, P4=2.0))
 
 
 def _load_multi():
@@ -210,7 +218,7 @@ class TestMultiVehicleScope:
         assert len(routes0) >= 2, "need >=2 vehicles for a real multi-vehicle scope"
 
         cancelled_id = next(iter(all_ids))
-        policy = build_policy("P4", inst)
+        policy = build_policy("P4", inst, _quick())
         event = Event(EventType.CUSTOMER_CANCEL, 50.0, {"customer_id": cancelled_id})
 
         outcome = reoptimise(
@@ -245,7 +253,7 @@ class TestMultiVehicleScope:
 
         # A budget of ~0 gives the GA nothing to work with -- it should
         # rarely beat the churn penalty of a full-fleet rebalance.
-        policy = build_policy("P4", inst)
+        policy = build_policy("P4", inst, _quick())
         cancelled_id = next(iter(all_ids))
         event = Event(EventType.CUSTOMER_CANCEL, 50.0, {"customer_id": cancelled_id})
 
@@ -332,8 +340,16 @@ def _two_cluster_instance() -> Instance:
     )
 
 
+def _rebalanced(inst, manager) -> dict[int, list[int]]:
+    planner = Planner(
+        manager, inst, inst.vehicles[0], None, _config(), load_dynamic_config())
+    tails = {vid: planner.start(vid).tail for vid in manager.state.vehicles}
+    out = rebalance(planner, tails, deadline=math.inf)
+    return {vid: planner.customers(tail) for vid, tail in out.items()}
+
+
 class TestRebalancePoolAntiSnowball:
-    """`_rebalance_pool` must anchor each customer to its current vehicle
+    """`rebalance` must anchor each customer to its current vehicle
     and only move it when strictly cheaper elsewhere -- not rebuild every
     scoped vehicle's route from scratch, which snowballs (see the module
     docstring / this fix's history: a live-dashboard session emptied 15 of
@@ -349,7 +365,7 @@ class TestRebalancePoolAntiSnowball:
         manager = FleetManager()
         manager.commit([[0, 1, 2, 3, 0], [0, 4, 5, 6, 0]])
 
-        rebalanced = _rebalance_pool([0, 1], manager, inst)
+        rebalanced = _rebalanced(inst, manager)
 
         assert set(rebalanced[0]) == {1, 2, 3}
         assert set(rebalanced[1]) == {4, 5, 6}
@@ -370,7 +386,7 @@ class TestRebalancePoolAntiSnowball:
         manager = FleetManager()
         manager.commit([[0, 1, 2, 3, 6, 0], [0, 4, 5, 0]])
 
-        rebalanced = _rebalance_pool([0, 1], manager, inst)
+        rebalanced = _rebalanced(inst, manager)
 
         assert set(rebalanced[0]) | set(rebalanced[1]) == {1, 2, 3, 4, 5, 6}
         assert rebalanced[0], "vehicle 0 must not be emptied"
@@ -378,7 +394,7 @@ class TestRebalancePoolAntiSnowball:
 
 
 class TestCustomerConcentrationGuard:
-    """Regression guard for the exact production bug: `_rebalance_pool`
+    """Regression guard for a production bug: the first `rebalance`
     used to snowball a scope's customers onto 1-2 vehicles. Every existing
     invariant (conservation, no duplicates) held throughout that bug --
     it was a quality pathology, not a correctness violation -- so this is
@@ -420,10 +436,7 @@ class TestCustomerConcentrationGuard:
         manager.commit([[1, 2, 3, 0], [0]])
         manager.assert_no_customer_concentration({1, 2, 3})
 
-    def test_wired_into_reoptimise_multi_accept_path(self):
-        # The real P2-P4 path calls this guard after every accepted
-        # multi-vehicle rebalance -- confirm the fixed `_rebalance_pool`
-        # actually passes it end-to-end, not just in isolation.
+    def test_holds_after_a_multi_vehicle_replan(self):
         inst, vehicle, energy_model, stations = _load_multi()
         cfg = _config()
         all_ids = sorted(c.id for c in inst.customers)
@@ -444,9 +457,8 @@ class TestCustomerConcentrationGuard:
         policy = build_policy("P2", inst, k=1)
         event = Event(EventType.NEW_REQUEST, 100.0, {"customer_id": held_out})
 
-        # Raises if the concentration guard fires -- it shouldn't, since
-        # this exercises the fixed rebalance code.
         reoptimise(
             event, manager, policy, inst, vehicle, energy_model, stations,
             cfg, seed=9,
         )
+        manager.assert_no_customer_concentration(set(all_ids))

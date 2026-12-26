@@ -1,0 +1,31 @@
+# Dynamic layer (docs/05): how the fleet reacts to disruptions.
+# Loaded by evrp.config.load_dynamic_config; experiments override single keys.
+
+# Knob 1: stops reached within this long of an event are frozen (sec 5.4).
+commit_horizon_s: 900.0
+# Wait before driving to a customer whose window is not open yet, instead of
+# at the door: the van can still be redirected meanwhile.
+wait_first: false
+
+# Knob 2 and 3: scope and time budget per policy (sec 5.4 table).
+policy_budget_s: { P0: 0.001, P1: 0.5, P2: 2.0, P3: 3.0, P4: 30.0 }
+p2_neighbours: 2
+p3_radius_km: 5.0
+# Share of the budget for moving customers between vehicles; the rest goes to
+# re-solving each vehicle's own sequence, at least min_vehicle_budget_s each.
+rebalance_share: 0.5
+min_vehicle_budget_s: 0.2
+
+# A re-plan must beat the direct response by kappa_churn x broken-pairs share.
+kappa_churn: 1000.0
+# Cost of what a disrupted plan may have to accept, per unit.
+lateness_weight: 10.0      # per time unit late (seconds on real instances)
+shortfall_weight: 10000.0  # per kWh missing
+overload_weight: 10000.0   # per kg too much
+
+# Disruptions whose size the event stream does not give (sec 5.1).
+outage_duration_s: 1800.0
+partial_breakdown_speed: 0.6
+partial_breakdown_s: 3600.0
+surge_area_share: 0.2      # share of all locations inside a traffic surge
+replan_lateness_s: 60.0    # a surge matters where it adds more lateness

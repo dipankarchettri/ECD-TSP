@@ -14,7 +14,8 @@ Message types yielded by `LiveSession.run()`:
   - "session_config": {instance_path, seed, policy_name, speed_multiplier,
     static_budget_seconds, energy_model_name, population_size,
     offspring_per_generation, held_out_fraction, new_request_rate,
-    customer_cancel_rate, station_outage_rate, horizon_s}, once, before
+    customer_cancel_rate, station_outage_rate, breakdown_rate,
+    traffic_surge_rate, horizon_s}, once, before
     anything else -- the run parameters, for display (not re-derivable
     from later messages). `horizon_s` is the simulated day length; with
     `speed_multiplier` it lets a client estimate real-world session
@@ -29,12 +30,14 @@ Message types yielded by `LiveSession.run()`:
   - "disruption_fired": {event_type, t_sim, payload}, the instant an
     event is dispatched (before its re-optimisation is computed).
   - "reoptimise_outcome": {vehicle_id, scope, accepted, reason, wall_s,
-    old_cost, new_cost, churn, n_generations, n_evaluations, event_type},
+    old_cost, new_cost, churn, n_generations, n_evaluations, event_type,
+    rejected, unserved}, the last two being customer ids,
     the instant a re-optimisation finishes.
   - "route_updated": {vehicle_id, stops}, whenever a vehicle's plan
     changes, so the frontend can refresh that vehicle's polyline.
   - "kpi_update": {t_sim, total_cost, vehicles_active, events_handled,
-    events_accepted}, emitted alongside every other message.
+    events_accepted, ...the figures of evrp.dynamic.kpi}: the day so far plus
+    the rest of the plan, after every event.
   - "session_done": {final_cost}, once, at the end.
 
 Every message is also appended to a JSONL transcript on disk -- the
@@ -52,9 +55,12 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import yaml
+
 from api.live.timeline import VehicleTimeline, build_vehicle_timeline
-from evrp.config import GAConfig
+from evrp.config import GAConfig, load_dynamic_config
 from evrp.domain.entities import Instance, Vehicle
+from evrp.dynamic.engine import event_horizon, initial_plan, resolve_events
 from evrp.dynamic.events import (
     DisruptionRates,
     Event,
@@ -62,13 +68,11 @@ from evrp.dynamic.events import (
     generate_disruption_stream,
 )
 from evrp.dynamic.fleet_manager import FleetManager
+from evrp.dynamic.kpi import projected
 from evrp.dynamic.policies import build_policy
 from evrp.dynamic.reoptimise import reoptimise
-from evrp.dynamic.rolling import advance_fleet
-from evrp.dynamic.subinstance import build_sub_instance
-from evrp.ga.engine import run_ga
+from evrp.dynamic.rolling import advance_fleet, walk_plan
 from evrp.model.energy import ConstantRateModel, EnergyModel, PhysicsModel
-from evrp.optimise.evaluator import compute_routes_cost
 from evrp.rng import make_rng
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -79,7 +83,9 @@ TICK_INTERVAL_S = 0.1  # real seconds between position updates during playback
 # Bumped whenever solver behaviour changes enough that a cached static solve
 # is no longer the answer the current code would give. 2: charging dwell in
 # real seconds (Instance.time_units_per_hour) and rolling-horizon replans.
-STATIC_SOLVE_CACHE_VERSION = 2
+# 3: rebuilt solver.
+STATIC_SOLVE_CACHE_VERSION = 3
+GA_CONFIG_PATH = ROOT / "configs" / "live_dashboard.yaml"
 
 
 @dataclass
@@ -91,19 +97,20 @@ class LiveConfig:
     new_request_rate: float = 3.0
     customer_cancel_rate: float = 0.3
     station_outage_rate: float = 0.2
+    breakdown_rate: float = 0.0
+    traffic_surge_rate: float = 0.0
     held_out_fraction: float = 0.1
     static_budget_seconds: float = 30.0
     energy_model_name: str = "constant_rate"
-    # docs/05 sec 5.4 knob 1, same default as run_dynamic / SimulatorConfig.
-    commit_horizon_s: float = 900.0
     ga_overrides: dict = field(default_factory=dict)
+    # Single keys of configs/dynamic.yaml to change.
+    dynamic_overrides: dict = field(default_factory=dict)
 
     def ga_config(self) -> GAConfig:
-        return GAConfig(
-            population_size=25, offspring_per_generation=40,
-            budget_seconds=self.static_budget_seconds,
-            use_local_search=True, p_ls=0.20, **self.ga_overrides,
-        )
+        return GAConfig(**{
+            **yaml.safe_load(GA_CONFIG_PATH.read_text()),
+            "budget_seconds": self.static_budget_seconds, **self.ga_overrides,
+        })
 
     def cache_key(self) -> str:
         # energy_model_name must be part of this key -- the cached file is
@@ -151,7 +158,8 @@ class LiveSession:
         self.energy_model = _energy_model(cfg.energy_model_name)
         self.ga_cfg = cfg.ga_config()
         self.fleet = FleetManager()
-        self.policy = build_policy(cfg.policy_name, self.instance)
+        self.dynamic = load_dynamic_config(**cfg.dynamic_overrides)
+        self.policy = build_policy(cfg.policy_name, self.instance, self.dynamic)
         self.timelines: dict[int, VehicleTimeline] = {}
         self.horizon_s = self.instance.metadata.get("horizon_s", 28800.0)
         self._events: list[Event] = []
@@ -169,10 +177,12 @@ class LiveSession:
                 self.stations,
             )
             return
+        route, schedule = walk_plan(
+            vs, self.fleet.state, self.instance, self.energy_model, self.vehicle,
+            self.stations)
         self.timelines[vid] = build_vehicle_timeline(
-            vid, [vs.executed[-1], *vs.committed, *vs.planned], self.instance,
-            self.energy_model, self.vehicle, self.stations,
-            start_time_s=vs.free_at, start_soc_kwh=vs.soc_kwh,
+            vid, route, self.instance, self.energy_model, self.vehicle,
+            self.stations, evaluation=schedule,
             prefix=self.timelines[vid].stops[: len(vs.executed)],
         )
 
@@ -185,24 +195,13 @@ class LiveSession:
         if cache_path.exists():
             return json.loads(cache_path.read_text())["routes"]
 
-        all_ids = sorted(c.id for c in self.instance.customers)
-        n_hold = max(1, round(self.cfg.held_out_fraction * len(all_ids)))
-        rng_hold = make_rng(self.cfg.seed, "live:held_out")
-        held_out = set(rng_hold.choice(all_ids, size=n_hold, replace=False).tolist())
-        self._held_out = held_out
-        initial_ids = [i for i in all_ids if i not in held_out]
-
-        sub0, node_map0 = build_sub_instance(self.instance, set(initial_ids))
-        sub0_stations = {s.id: s for s in sub0.stations}
-        routes0, _cost0, *_ = run_ga(
-            sub0, self.vehicle, self.energy_model, sub0_stations, self.ga_cfg,
-            seed=self.cfg.seed,
-        )
-        routes_full = [node_map0.translate_route(r) for r in routes0]
+        routes_full, held_out, _stats = initial_plan(
+            self.instance, self.vehicle, self.energy_model, self.ga_cfg,
+            self.cfg.seed, self.cfg.held_out_fraction)
 
         cache_path.parent.mkdir(parents=True, exist_ok=True)
         cache_path.write_text(json.dumps(dict(
-            routes=routes_full, held_out=sorted(held_out),
+            routes=routes_full, held_out=held_out,
         )))
         return routes_full
 
@@ -210,47 +209,27 @@ class LiveSession:
         cache_path = STATIC_SOLVE_CACHE_DIR / f"{self.cfg.cache_key()}.json"
         routes_full = self._load_or_solve_static()
         cached = json.loads(cache_path.read_text())
-        held_out = set(cached["held_out"])
-        self._held_out = held_out
+        held_out = cached["held_out"]
 
         self.fleet.commit(routes_full)
-        self.fleet.state.pending_requests.extend(sorted(held_out))
-
-        all_ids = sorted(c.id for c in self.instance.customers)
-        initial_ids = [i for i in all_ids if i not in held_out]
+        self.fleet.state.pending_requests.extend(held_out)
 
         rates = DisruptionRates(
             new_request=self.cfg.new_request_rate,
+            breakdown=self.cfg.breakdown_rate,
+            traffic_surge=self.cfg.traffic_surge_rate,
             customer_cancel=self.cfg.customer_cancel_rate,
             station_outage=self.cfg.station_outage_rate,
         )
         events = generate_disruption_stream(
-            rates, horizon_s=self.horizon_s,
+            rates, horizon_s=event_horizon(self.instance),
             rng=make_rng(self.cfg.seed, "live:events"),
             n_vehicles=len(routes_full), n_stations=len(self.instance.stations),
         )
 
-        held_out_order = list(held_out)
-        make_rng(self.cfg.seed, "live:assign").shuffle(held_out_order)
-        request_pool = iter(held_out_order)
-        cancellable_order = list(initial_ids)
-        make_rng(self.cfg.seed, "live:cancel").shuffle(cancellable_order)
-        cancel_pool = iter(cancellable_order)
-
-        resolved: list[Event] = []
-        for e in events:
-            if e.type == EventType.NEW_REQUEST:
-                cid = next(request_pool, None)
-                if cid is None:
-                    continue
-                e = Event(e.type, e.time, {"customer_id": cid})
-            elif e.type == EventType.CUSTOMER_CANCEL:
-                cid = next(cancel_pool, None)
-                if cid is None:
-                    continue
-                e = Event(e.type, e.time, {"customer_id": cid})
-            resolved.append(e)
-        self._events = resolved
+        self._events = resolve_events(
+            events, self.instance, held_out, self.dynamic.surge_area_share,
+            self.cfg.seed)
 
         for vid, route in enumerate(routes_full):
             self.timelines[vid] = build_vehicle_timeline(
@@ -274,16 +253,11 @@ class LiveSession:
             f.write(json.dumps(msg) + "\n")
 
     def _kpi(self, t_sim: float, events_handled: int, events_accepted: int) -> dict:
-        routes = [
-            vs.executed + vs.committed + vs.planned
-            for vs in self.fleet.state.vehicles.values()
-        ]
-        cost = compute_routes_cost(
-            routes, self.instance, {s.id: s for s in self.instance.stations},
-            self.energy_model, self.vehicle, c_vehicle=self.ga_cfg.c_vehicle,
-        )
+        cost, kpi = projected(
+            self.fleet, self.instance, self.energy_model, self.vehicle,
+            self.ga_cfg, self.dynamic)
         return dict(
-            type="kpi_update", t_sim=t_sim, total_cost=cost,
+            type="kpi_update", t_sim=t_sim, total_cost=cost.total, **kpi,
             vehicles_active=len(self.fleet.state.vehicles),
             events_handled=events_handled, events_accepted=events_accepted,
         )
@@ -320,6 +294,8 @@ class LiveSession:
             new_request_rate=self.cfg.new_request_rate,
             customer_cancel_rate=self.cfg.customer_cancel_rate,
             station_outage_rate=self.cfg.station_outage_rate,
+            breakdown_rate=self.cfg.breakdown_rate,
+            traffic_surge_rate=self.cfg.traffic_surge_rate,
             horizon_s=self.horizon_s,
         )
         self._log(config_msg)
@@ -347,7 +323,8 @@ class LiveSession:
             # where it is instead of restarting it from the depot.
             advance_fleet(
                 self.fleet, t_sim, self.instance, self.energy_model,
-                self.vehicle, self.stations, self.cfg.commit_horizon_s,
+                self.vehicle, self.stations, self.dynamic.commit_horizon_s,
+                self.dynamic.wait_first,
             )
 
             fired = dict(
@@ -360,7 +337,7 @@ class LiveSession:
             outcome = await asyncio.to_thread(
                 reoptimise, event, self.fleet, self.policy, self.instance,
                 self.vehicle, self.energy_model, self.stations, self.ga_cfg,
-                self.cfg.seed,
+                self.cfg.seed, self.dynamic,
             )
             events_handled += 1
             if outcome.accepted:
@@ -374,27 +351,17 @@ class LiveSession:
                 churn=outcome.churn, t_sim=t_sim,
                 n_generations=outcome.n_generations,
                 n_evaluations=outcome.n_evaluations,
-                event_type=event.type,
+                event_type=event.type, rejected=list(outcome.rejected),
+                unserved=list(outcome.unserved),
             )
             self._log(outcome_msg)
             yield outcome_msg
 
-            # p0_direct outcomes (a NEW_REQUEST inserted or a customer
-            # cancelled with no re-optimisation) mutate exactly
-            # outcome.vehicle_id's plan but report an empty `scope` (P0
-            # never had a scope to begin with) -- without this fallback,
-            # that vehicle's polyline would silently go stale after every
-            # direct insertion/removal.
-            changed_vehicles = set(outcome.scope)
-            direct_change = (
-                not changed_vehicles
-                and outcome.accepted
-                and outcome.vehicle_id is not None
-            )
-            if direct_change:
-                changed_vehicles = {outcome.vehicle_id}
-
-            for vid in changed_vehicles:
+            changed_vehicles = set(outcome.changed)
+            if event.type == EventType.TRAFFIC_SURGE:
+                # Every van's arrival times move, whether or not its plan does.
+                changed_vehicles = set(self.fleet.state.vehicles)
+            for vid in sorted(changed_vehicles):
                 self._rebuild_timeline(vid)
                 updated = dict(
                     type="route_updated", vehicle_id=vid,
