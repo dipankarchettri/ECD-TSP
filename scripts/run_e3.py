@@ -123,7 +123,7 @@ def summarise(df: pd.DataFrame) -> None:
     print("\nLP saving on plans where the other rule is feasible too, percent:")
     for rule in ("full", "greedy", "idle"):
         both = fixed[fixed["variant"] == rule].set_index(key)["feasible"].astype(bool)
-        c = cost[both]
+        c = cost[both.reindex(cost.index)]
         saving = 100 * (1 - c["lp"] / c[rule])
         print(f"  vs {rule:7s} n={len(c)} mean={saving.mean():.2f} "
               f"max={saving.max():.2f}")

@@ -87,7 +87,8 @@ def summarise(df: pd.DataFrame, cfg: dict) -> None:
     cost = ok.pivot_table(index=DAY, columns="policy", values="cost")[
         list(cfg["policies"])].dropna()
     print(f"\n{len(cost)} complete days. Mean per day:")
-    print(ok.groupby("policy", sort=False)[[
+    complete = ok.set_index(DAY).loc[cost.index]
+    print(complete.groupby("policy", sort=False)[[
         "cost", "distance", "lateness", "n_late", "n_rejected", "n_unserved",
         "n_stranded", "wall_mean_s", "wall_max_s", "churn_assign",
     ]].mean().round(2).to_string())

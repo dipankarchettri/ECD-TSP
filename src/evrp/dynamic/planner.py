@@ -143,11 +143,22 @@ class Planner:
     def runs_dry(self, vid: int, tail: list[int]) -> bool:
         """Whether the charge falls below the floor on the way. Coming home on
         the end reserve is what the reserve is for: priced, but allowed."""
-        res = self.evaluate(vid, tail)
+        return self._dry(tail, self.evaluate(vid, tail))
+
+    def _dry(self, tail: list[int], res: EvaluationResult) -> bool:
         reserve = self.vehicle.home_reserve_kwh
         return any(
             short > TOL + (reserve if node == 0 else 0.0)
             for node, short in zip(tail, res.shortfall_kwh[1:], strict=True))
+
+    def rank(self, vid: int, tail: list[int]) -> tuple[bool, float]:
+        """What to choose between remaining routes by: one that can be driven
+        comes before any that runs dry, the frozen stretch before it included,
+        and only then the cost. As a price alone, a small enough shortage was
+        worth a shorter route."""
+        res = self.evaluate(vid, tail)
+        dry = self.start(vid).short_kwh > TOL or self._dry(tail, res)
+        return dry, self._price(vid, tail, res)
 
     # ------------------------------------------------------------------ #
     # Station placement for given customer sequences
@@ -226,16 +237,16 @@ class Planner:
             return [] if not self.start(vid).keep else [0]
         options = [[0], *([sid, 0] for sid in self.stations
                           if sid != self.start(vid).anchor)]
-        return min(options, key=lambda tail: self.cost(vid, tail))
+        return min(options, key=lambda tail: self.rank(vid, tail))
 
     def best_tail(self, vid: int, seq: list[int]) -> list[int]:
         """Cheapest known way to serve `seq` in order. It may be late, or not
-        drivable at all when nothing is; `cost` tells."""
+        drivable at all when nothing is; `rank` tells."""
         if not seq:
             return self.way_home(vid)
         options = [self.tails(vid, [seq], late)[0] for late in (False, True)]
         options = [t for t in options if t] + [[*seq, 0]]
-        return min(options, key=lambda tail: self.cost(vid, tail))
+        return min(options, key=lambda tail: self.rank(vid, tail))
 
     # ------------------------------------------------------------------ #
     # Insertion

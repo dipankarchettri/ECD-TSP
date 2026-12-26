@@ -292,7 +292,10 @@ energy use.
 schedule the optimiser itself costs routes with. All figures come from that log
 (`evrp.dynamic.kpi`), and `check_run` asserts checks 1-3 of sec 5.7 on it after every run. It
 found two real errors while this was written: a second trip leaving before the first had ended,
-and a van told to skip a closed charger that then ran dry on the already frozen stretch. Coming
+and a van told to skip a closed charger that then ran dry on the already frozen stretch. The
+first full E4 run showed a third: a re-plan took all customers from a van, which then came 0.011
+kWh short of its charger, because a shortage was only a price and a shorter route could pay it.
+A plan that runs dry now ranks behind every plan that does not, whatever it costs. Coming
 home on the end reserve (docs/03 eq. 16) is allowed in an emergency and costed as a shortfall.
 
 **Scope P2-P4** remains a decomposition: customers are moved between the scoped vehicles while

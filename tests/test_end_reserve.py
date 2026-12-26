@@ -4,15 +4,19 @@ Every layer that decides or checks charging has to agree on that."""
 from __future__ import annotations
 
 import itertools
+import time
 from dataclasses import replace
 
 import numpy as np
 import pytest
 
+from evrp.config import GAConfig, load_dynamic_config
 from evrp.domain.entities import Customer, Depot, Instance, LatLon, Station, Vehicle
 from evrp.domain.state import StopRecord
 from evrp.dynamic.fleet_manager import FleetManager
 from evrp.dynamic.kpi import check_run
+from evrp.dynamic.planner import Planner
+from evrp.dynamic.reoptimise import rebalance
 from evrp.model.energy import AbstractUnitRateModel, ConstantRateModel
 from evrp.optimise.evaluator import _build_arc_arrays, _node_from_route, evaluate_route
 from evrp.optimise.kernel import build_problem, make_work, route_for, sequence_cost
@@ -132,3 +136,56 @@ def test_audit_sees_a_van_that_ran_short():
         check_run(fleet.state, inst, inst.vehicles[0])
     vs.log[-1] = replace(vs.log[-1], shortfall_kwh=0.0)
     check_run(fleet.state, inst, inst.vehicles[0])
+
+
+def _planner(far_station: bool) -> Planner:
+    """Van 0 has just served customer 1 and has 100 units of charge. The
+    station on its way home is 100.01 away, but passing customer 2 first makes
+    it 90 (fastest roads are not shortest ones). With `far_station` a second
+    one is in reach, at the price of a long detour. Van 1 stands at the depot
+    and would serve customer 2 in time, which van 0 cannot."""
+    n = 5 if far_station else 4
+    dist = np.array([
+        [0.0, 600.0, 100.0, 500.0, 900.0],
+        [600.0, 0.0, 50.0, 100.01, 90.0],
+        [100.0, 50.0, 0.0, 40.0, 900.0],
+        [500.0, 100.01, 40.0, 0.0, 900.0],
+        [900.0, 90.0, 900.0, 900.0, 0.0],
+    ])[:n, :n]
+    inst = Instance(
+        metadata={}, depot=Depot(HERE, 0.0, 1e6),
+        customers=(Customer(1, 1.0, 0.0, 0.0, 1e6, HERE),
+                   Customer(2, 1.0, 0.0, 0.0, 500.0, HERE)),
+        stations=tuple(Station(s, HERE, 1.0, price=0.0) for s in range(3, n)),
+        vehicles=(Vehicle(0, 1000.0, 10.0, 0.0, 1.0, 0.9, 0.0),),
+        distance_m=dist, duration_s=dist.copy(), elevation_m=None,
+        elevation_delta_m=None, temperature_c=None,
+    )
+    fleet = FleetManager()
+    fleet.commit([[0, 1, 2, 3, 0], [0, 0]])
+    van = fleet.state.vehicles[0]
+    van.executed, van.planned = [0, 1], [2, 3, 0]
+    van.free_at, van.soc_kwh, van.payload_kg = 600.0, 100.0, 1.0
+    return Planner(
+        fleet, inst, inst.vehicles[0], RATE, GAConfig(
+            budget_seconds=1.0, population_size=4, offspring_per_generation=4,
+            c_vehicle=0.0),
+        load_dynamic_config())
+
+
+def test_a_small_shortage_is_not_traded_for_a_shorter_way_home():
+    """0.01 units short costs 100, the detour to the other station 390."""
+    planner = _planner(far_station=True)
+    assert planner.cost(0, [3, 0]) < planner.cost(0, [4, 0])
+    assert planner.runs_dry(0, [3, 0]) and not planner.runs_dry(0, [4, 0])
+    assert planner.way_home(0) == [4, 0]
+
+
+def test_rebalance_does_not_strand_the_van_it_unloads():
+    planner = _planner(far_station=False)
+    tails = {0: [2, 3, 0], 1: [0]}
+    assert not planner.runs_dry(0, tails[0])
+    assert planner.runs_dry(0, planner.way_home(0))
+    after = rebalance(planner, tails, time.perf_counter() + 5.0)
+    assert not any(planner.runs_dry(vid, tail) for vid, tail in after.items())
+    assert planner.customers(after[0]) == [2]

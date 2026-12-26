@@ -98,13 +98,13 @@ def _repair(planner: Planner, vid: int) -> set[int]:
     state = planner.fleet.state
     vs = state.vehicles[vid]
 
-    def best() -> tuple[float, list[int]]:
+    def best() -> tuple[tuple[bool, float], list[int]]:
         tail = planner.start(vid).tail
         options = [tail, planner.best_tail(vid, planner.customers(tail))]
-        return min((planner.cost(vid, t), t) for t in options)
+        return min((planner.rank(vid, t), t) for t in options)
 
     before = list(vs.planned)
-    cost, tail = best()
+    rank, tail = best()
     # A station the vehicle is already committed to has closed: wait for it to
     # reopen, or drive on without charging there.
     if vs.committed_charge:
@@ -119,8 +119,8 @@ def _repair(planner: Planner, vid: int) -> set[int]:
                 vs.committed_charge = {**vs.committed_charge, k: 0.0}
         if vs.committed_charge != planned_charge:
             planner.forget(vid)
-            skip_cost, skip_tail = best()
-            if skip_cost < cost:
+            skip_rank, skip_tail = best()
+            if skip_rank < rank:
                 tail = skip_tail
             else:
                 vs.committed_charge = planned_charge
@@ -175,7 +175,7 @@ def _respond(event: Event, planner: Planner) -> _Response:
         planner.forget(vid)
         kept = planner.start(vid).tail
         fresh = planner.best_tail(vid, planner.customers(kept))
-        planner.install(vid, min((kept, fresh), key=lambda t: planner.cost(vid, t)))
+        planner.install(vid, min((kept, fresh), key=lambda t: planner.rank(vid, t)))
         return _Response({vid})
 
     if kind == EventType.STATION_OUTAGE:
@@ -238,8 +238,9 @@ def rebalance(
 ) -> dict[int, list[int]]:
     """Move customers between these vehicles, one at a time, while a move
     lowers the cost of the plan as evaluated (windows, charge, load and the
-    vehicles' own starts included). Stops at a local optimum or at `deadline`
-    (perf_counter time)."""
+    vehicles' own starts included). A move that would leave the giving vehicle
+    unable to reach a charger or the depot is not made. Stops at a local
+    optimum or at `deadline` (perf_counter time)."""
     tails = {vid: list(t) for vid, t in tails.items()}
     moved = True
     while moved:
@@ -250,6 +251,8 @@ def rebalance(
                     return tails
                 rest = planner.best_tail(
                     home, [c for c in planner.customers(tails[home]) if c != cid])
+                if planner.runs_dry(home, rest):
+                    continue
                 gain = planner.cost(home, tails[home]) - planner.cost(home, rest)
                 best = None
                 for vid in tails:
@@ -289,7 +292,7 @@ def _resolve_sequence(
     if len(routes) != 1 or diag["unserved"]:
         return tail, gens, evals
     new = [nodes.new_to_old[n] for n in routes[0][1:-1]] + [0]
-    return min((tail, new), key=lambda t: planner.cost(vid, t)), gens, evals
+    return min((tail, new), key=lambda t: planner.rank(vid, t)), gens, evals
 
 
 def reoptimise(
