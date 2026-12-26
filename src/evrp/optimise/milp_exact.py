@@ -498,18 +498,20 @@ def solve_milp_exact(
             A_ub.append(row)
             b_ub.append(e_val + M_s)
 
-    # 5b. Depot return feasibility: y[i] >= e(i,0) when x[i,0]=1
-    # Big-M: y[i] + M*(1-x[i,0]) >= e  →  y[i] - M*x[i,0] >= e - M
-    # In <= form: -y[i] + M*x[i,0] <= M - e
+    # 5b. Return to the depot with the end reserve (docs/03 eq. 16):
+    # y[i] + z[i] >= e(i,0) + soc_end when x[i,0]=1. Until 2026-12-27 the
+    # charge z bought at a last stop and the reserve were both missing.
+    # In <= form: -y[i] - z[i] + M*x[i,0] <= M - e - soc_end
     for i in all_nodes:
         if i == 0:
             continue
         e_val = float(arc_energy[i, 0])
         row = np.zeros(nn)
         row[y_off + i] = -1.0
+        row[z_off + i] = -1.0
         row[_arc_idx(i, 0, n)] = M_s
         A_ub.append(row)
-        b_ub.append(M_s - e_val)
+        b_ub.append(M_s - e_val - max(vspec.soc_end, soc_min))
 
     # 6. Charging duration: D[i] = z[i] / power_kw (docs/03 eq. 17 -- no
     # unit conversion; station_power is already in the same time

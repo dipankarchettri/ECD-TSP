@@ -122,15 +122,16 @@ class Planner:
         )
 
     def cost(self, vid: int, tail: list[int]) -> float:
-        """Cost of driving `tail`, lateness and shortfalls included."""
+        """Cost of driving `tail`, lateness and shortfalls included, those of
+        the frozen stretch before it too."""
         return self._price(vid, tail, self.evaluate(vid, tail))
 
     def _price(self, vid: int, tail: list[int], res: EvaluationResult) -> float:
-        d, c = self.dynamic, res.cost
+        d, c, s = self.dynamic, res.cost, self.start(vid)
         total = (
             self.config.objective.apply(c)
-            + d.lateness_weight * c.penalty_tw
-            + d.shortfall_weight * c.penalty_soc
+            + d.lateness_weight * (c.penalty_tw + s.late_s)
+            + d.shortfall_weight * (c.penalty_soc + s.short_kwh)
             + d.overload_weight * c.penalty_capacity
         )
         vs = self.fleet.state.vehicles[vid]
@@ -138,6 +139,15 @@ class Planner:
         if unused and self.customers(tail):
             total += self.config.c_vehicle
         return total
+
+    def runs_dry(self, vid: int, tail: list[int]) -> bool:
+        """Whether the charge falls below the floor on the way. Coming home on
+        the end reserve is what the reserve is for: priced, but allowed."""
+        res = self.evaluate(vid, tail)
+        reserve = self.vehicle.home_reserve_kwh
+        return any(
+            short > TOL + (reserve if node == 0 else 0.0)
+            for node, short in zip(tail, res.shortfall_kwh[1:], strict=True))
 
     # ------------------------------------------------------------------ #
     # Station placement for given customer sequences
@@ -251,7 +261,8 @@ class Planner:
                     continue
                 res = self.evaluate(vid, new)
                 if (
-                    res.cost.penalty_soc > TOL or res.cost.penalty_capacity > TOL
+                    res.cost.penalty_soc > before.cost.penalty_soc + TOL
+                    or res.cost.penalty_capacity > TOL
                     or (not must and res.cost.penalty_tw > before.cost.penalty_tw + TOL)
                 ):
                     continue

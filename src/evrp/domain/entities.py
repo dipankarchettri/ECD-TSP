@@ -53,6 +53,12 @@ class Vehicle:
     soc_init_frac: float
     soc_end_frac: float
 
+    @property
+    def home_reserve_kwh(self) -> float:
+        """Charge a vehicle must have left on reaching the depot, on top of
+        the floor that holds everywhere (docs/03 eq. 14 and 16)."""
+        return max(0.0, self.soc_end_frac - self.soc_min_frac) * self.capacity_kwh
+
 
 @dataclass(frozen=True)
 class Arc:

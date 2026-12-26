@@ -291,7 +291,9 @@ energy use.
 **One schedule.** `advance_fleet` writes every executed stop to the vehicle's log, using the
 schedule the optimiser itself costs routes with. All figures come from that log
 (`evrp.dynamic.kpi`), and `check_run` asserts checks 1-3 of sec 5.7 on it after every run. It
-found one real error while this was written (a second trip leaving before the first had ended).
+found two real errors while this was written: a second trip leaving before the first had ended,
+and a van told to skip a closed charger that then ran dry on the already frozen stretch. Coming
+home on the end reserve (docs/03 eq. 16) is allowed in an emergency and costed as a shortfall.
 
 **Scope P2-P4** remains a decomposition: customers are moved between the scoped vehicles while
 that lowers the cost as evaluated (before: by distance alone, ignoring windows and charge), then

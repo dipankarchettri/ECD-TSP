@@ -129,7 +129,7 @@ def _repair(planner: Planner, vid: int) -> set[int]:
     # Out of reach of any charger with everyone on board: leave customers out,
     # the one that helps most first, until the rest can be driven.
     dropped: list[int] = []
-    while planner.evaluate(vid, tail).cost.penalty_soc > TOL:
+    while planner.runs_dry(vid, tail):
         seq = planner.customers(tail)
         if not seq:
             state.stranded.append(vid)

@@ -66,6 +66,7 @@ class Problem(NamedTuple):
     payload_max: float
     soc_start: float  # usable (above the floor) charge leaving the depot
     soc_range: float  # usable charge when full
+    home_reserve: float  # usable charge that must be left at the depot
     n_customers: int
     w_distance: float
     w_energy: float
@@ -188,7 +189,9 @@ def _energy_arrays(instance: Instance, model: EnergyModel | None, payload_max: f
     return a, b, zero.copy(), no_cap, 1.0
 
 
-def _candidate_table(instance, a_kwh, aux_kwh, soc_range: float, k: int) -> np.ndarray:
+def _candidate_table(
+    instance, a_kwh, aux_kwh, soc_range: float, home_reserve: float, k: int,
+) -> np.ndarray:
     """cand[a, b] = up to k station ids with the smallest detour from a to b
     that a full battery can reach from a and leave towards b. Only for b a
     customer or the depot: no other pair is ever looked up."""
@@ -199,6 +202,7 @@ def _candidate_table(instance, a_kwh, aux_kwh, soc_range: float, k: int) -> np.n
     if k:
         d = np.ascontiguousarray(instance.distance_m, float)
         empty = np.ascontiguousarray(a_kwh + aux_kwh, float)
+        empty[:, 0] += home_reserve
         _fill_candidates(
             d, d, empty, empty, ids, float(soc_range), float(soc_range), cand)
     return cand
@@ -287,8 +291,10 @@ def build_problem(
     floor = vehicle.soc_min_frac * vehicle.capacity_kwh
     soc_range = vehicle.soc_max_frac * vehicle.capacity_kwh - floor
     soc_start = vehicle.soc_init_frac * vehicle.capacity_kwh - floor
+    home_reserve = vehicle.home_reserve_kwh
     if energy_model is None:
         soc_start = soc_range = INF
+        home_reserve = 0.0
 
     ids = [s.id for s in instance.stations]
     energy_floor = _energy_floor(a, b, aux, ids)
@@ -307,8 +313,9 @@ def build_problem(
             np.ascontiguousarray(a, float), np.ascontiguousarray(b, float),
             np.ascontiguousarray(aux, float), np.ascontiguousarray(cap, float),
             float(regen), demand, tw_start, tw_end, service, time_per_kwh, price,
-            _candidate_table(instance, a, aux, soc_range, k),
-            float(vehicle.payload_max_kg), float(soc_start), float(soc_range), n_c,
+            _candidate_table(instance, a, aux, soc_range, home_reserve, k),
+            float(vehicle.payload_max_kg), float(soc_start), float(soc_range),
+            float(home_reserve), n_c,
             objective.distance, objective.energy, objective.time, objective.battery,
             float(c_vehicle),
             bool(np.allclose(instance.distance_m, instance.distance_m.T)),
@@ -359,6 +366,7 @@ def anchored(
 
     a_kwh = p.a_kwh + p.b_kwh * payload_kg
     empty = p.a_kwh + p.aux_kwh
+    empty[:, 0] += p.home_reserve
     cand = moved(p.cand)
     reach = min(soc_kwh, p.soc_range)
     if station_ids and np.isfinite(p.soc_range):
@@ -517,7 +525,7 @@ def _extend(
             if t == t_last or not final_only:
                 # Straight home.
                 e = _energy(p, c, 0, w.load[t + 1])
-                need = max(peak, used + e)
+                need = max(peak, used + e + p.home_reserve)
                 home = False
                 if need <= budget:
                     closed = t
@@ -565,7 +573,8 @@ def _extend(
                             p, dist + p.dist[c, g], used + e, kwh, frm
                         )
                         _close_from(p, w, t, label, g, -1, cost_g, at_g, soc_g)
-                        if _energy(p, g, 0, w.load[t + 1]) <= p.soc_range + EPS:
+                        straight = _energy(p, g, 0, w.load[t + 1]) + p.home_reserve
+                        if straight <= p.soc_range + EPS:
                             continue
                         for m in range(n_cand):
                             h = p.cand[g, 0, m]
@@ -622,7 +631,7 @@ def _extend(
                         at_g + p.dur[g, nxt] + w.to_go_time[t + 1], w.to_go_time[-1])
                     + p.w_energy * kwh_left
                     + p.w_battery * p.min_price * max(
-                        0.0, kwh_left - (soc + kwh - used - e))
+                        0.0, kwh_left + p.home_reserve - (soc + kwh - used - e))
                 ) >= ub:
                     continue
             n_lab = _add_label(
@@ -637,9 +646,9 @@ def _close_from(p, w, t, label, g, h, cost, ready, soc):
     """Finish a route at the depot from final station h (or g when h < 0)."""
     last = h if h >= 0 else g
     e = _energy(p, last, 0, w.load[t + 1])
-    if e > p.soc_range + EPS:
+    if e + p.home_reserve > p.soc_range + EPS:
         return
-    kwh = max(0.0, e - soc)
+    kwh = max(0.0, e + p.home_reserve - soc)
     arr = ready + kwh * p.time_per_kwh[last] + p.dur[last, 0]
     if arr > p.tw_end[0] + EPS:
         return
@@ -855,5 +864,5 @@ def route_for(
 
 __all__ = [
     "Problem", "Work", "anchored", "build_problem", "make_work", "pack", "route_for",
-    "routes_for",    "sequence_cost", "split_capped_kernel", "split_kernel",
+    "routes_for", "sequence_cost", "split_capped_kernel", "split_kernel",
 ]

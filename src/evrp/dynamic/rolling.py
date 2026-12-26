@@ -60,6 +60,10 @@ class PlanStart:
     keep: list[int]
     tail: list[int]
     payload_kg: float = 0.0
+    # Already lost on the frozen stretch before the anchor. A decision about a
+    # frozen stop (evrp.dynamic.reoptimise._repair) has to answer for them.
+    late_s: float = 0.0
+    short_kwh: float = 0.0
 
 
 def _start_vehicle(vs: VehicleState, instance: Instance, vehicle: Vehicle) -> None:
@@ -122,7 +126,8 @@ def _execute(
                 arrival = start
         vs.log.append(StopRecord(
             node, arrival, start, res.departure_s[k],
-            res.charge_kwh.get(k, 0.0), res.soc_arrival[k]))
+            res.charge_kwh.get(k, 0.0), res.soc_arrival[k],
+            res.shortfall_kwh[k]))
     done = route[1 : n_done + 1]
     vs.executed = vs.executed + done
     vs.payload_kg = payload_after(vs.payload_kg, done, instance)
@@ -255,4 +260,13 @@ def plan_start(
     return PlanStart(
         route[k], res.departure_s[k], res.soc_arrival[k], [], list(vs.planned),
         payload_after(vs.payload_kg, vs.committed, instance),
+        late_s=sum(_lateness(n, res, i, instance) for i, n in enumerate(route[:k + 1])),
+        short_kwh=sum(res.shortfall_kwh[: k + 1]),
     )
+
+
+def _lateness(node: int, res: EvaluationResult, pos: int, instance: Instance) -> float:
+    if node > len(instance.customers) or pos == 0:
+        return 0.0
+    end = instance.customers_by_id(node).tw_end if node else instance.depot.tw_end_s
+    return max(0.0, res.arrival_s[pos] - end)

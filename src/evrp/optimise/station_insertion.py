@@ -147,7 +147,8 @@ def insert_stations(
             )
             soc_kwh -= energy
 
-            if soc_kwh < soc_min_kwh:
+            reserve = vehicle.home_reserve_kwh if curr == 0 else 0.0
+            if soc_kwh < soc_min_kwh + reserve - 1e-9:
                 violation_pos = pos
                 violation_prev = prev
                 violation_next = curr
@@ -179,6 +180,7 @@ def insert_stations(
                 # actual minimum needed.
                 needed = energy_to_next_charge_stop(
                     route, pos, instance, energy_model, payload_kg, stations, temp_c,
+                    vehicle.home_reserve_kwh,
                 )
                 shortfall = needed - (soc_kwh - soc_min_kwh)
                 charge = max(0.0, min(soc_max_kwh - soc_kwh, shortfall))

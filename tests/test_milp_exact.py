@@ -316,12 +316,10 @@ class TestStationDuplication:
         assert cost <= 2540.245 + 1e-3
 
         # Independent cross-check against T0 -- not just trusting the
-        # MILP's own internal accounting.
+        # MILP's own internal accounting. Under the default charging rule:
+        # always filling up would make this plan late.
         for route in routes:
-            result = evaluate_route(
-                route, inst, energy_model, vehicle, stations,
-                charge_policy="full",
-            )
+            result = evaluate_route(route, inst, energy_model, vehicle, stations)
             assert result.feasible, f"MILP route {route} is not T0-feasible"
 
 

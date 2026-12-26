@@ -1,0 +1,41 @@
+# E3 / RQ1: what is the LP charging layer worth?
+#   python scripts/run_e3.py --config configs/experiment/e3_charging.yaml
+#
+# Part 1 (fixed): one plan per (instance, seed), the same routes and stations,
+#   charged by four rules. Isolates the charging decision.
+# Part 2 (loop): the GA with the LP inside (cascade tier t1) against without
+#   (t0), same time budget. Asks whether the LP pays for its run time.
+#
+# Station prices are 0 in all instances (none are published), so charging
+# costs battery wear and time only. "Cheapest station" (A2 in docs/08) would
+# be meaningless and is left out.
+
+# Large benchmark instances not used for tuning, two per class; and the
+# Bengaluru variant whose vans have to charge.
+instances:
+  - data/instances/benchmark/schneider/c103_21.txt
+  - data/instances/benchmark/schneider/c106_21.txt
+  - data/instances/benchmark/schneider/r105_21.txt
+  - data/instances/benchmark/schneider/r109_21.txt
+  - data/instances/benchmark/schneider/rc103_21.txt
+  - data/instances/benchmark/schneider/rc106_21.txt
+  - data/instances/benchmark/schneider/c205_21.txt
+  - data/instances/benchmark/schneider/r205_21.txt
+  - data/instances/benchmark/schneider/rc205_21.txt
+  - data/instances/bengaluru_n100_seed42_cap5.json
+constant_rate_kwh_per_km: 0.15  # Bengaluru; benchmark files give their own
+seeds: [1, 2, 3, 4, 5]
+workers: 2
+output: results/e3_charging_2026-12
+
+ga:  # as tuned for E2, but with the full objective: time and wear count
+  budget_seconds: 20
+  population_size: 10
+  offspring_per_generation: 20
+  use_local_search: true
+  p_ls: 0.30
+  use_biased_fitness: true
+  n_elite: 4
+  n_close: 3
+  fleet_reduction_evals: 1000
+  p_ruin: 0.80

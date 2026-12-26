@@ -1,0 +1,29 @@
+# E5 / RQ3: does the energy model matter?
+#   python scripts/run_e5.py --config configs/experiment/e5_energy_model.yaml
+#
+# Plans are made with each model below, then driven under the physics model
+# with the charges the plan decided on. "calibrated" is a constant rate fitted
+# to the physics model on this instance's own arcs: comparing physics against
+# the textbook 0.15 kWh/km alone measures calibration, not fidelity.
+
+# 25 kWh vans never charge here; 5 kWh vans do.
+instances:
+  - data/instances/bengaluru_n100_seed42.json
+  - data/instances/bengaluru_n100_seed42_cap5.json
+textbook_rate_kwh_per_km: 0.15
+calibration_payload_kg: 300.0  # half load
+seeds: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+workers: 2
+output: results/e5_energy_model_2026-12
+
+ga:  # as tuned for E2, with the full objective
+  budget_seconds: 20
+  population_size: 10
+  offspring_per_generation: 20
+  use_local_search: true
+  p_ls: 0.30
+  use_biased_fitness: true
+  n_elite: 4
+  n_close: 3
+  fleet_reduction_evals: 1000
+  p_ruin: 0.80

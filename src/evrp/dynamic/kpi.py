@@ -28,7 +28,7 @@ def executed_cost(
     """Weighted cost of the executed day, and the same in natural units."""
     n_c = len(instance.customers)
     degradation = CostWeights().degradation
-    distance = energy = route_time = battery = lateness = charged = 0.0
+    distance = energy = route_time = battery = lateness = charged = short = 0.0
     n_late = n_served = n_used = 0
     for vs in state.vehicles.values():
         served = [s for s in vs.log if 0 < s.node <= n_c]
@@ -37,6 +37,7 @@ def executed_cost(
             continue
         n_used += 1
         route_time += vs.log[-1].departure_s
+        short += sum(s.shortfall_kwh for s in vs.log)
         for a, b in pairwise(vs.log):
             distance += float(instance.distance_m[a.node, b.node])
             energy += a.soc_kwh + b.charge_kwh - b.soc_kwh
@@ -57,10 +58,12 @@ def executed_cost(
         time=w.time * route_time, battery=w.battery * battery,
         vehicle=config.c_vehicle * n_used,
         penalty_tw=dynamic.lateness_weight * lateness,
+        penalty_soc=dynamic.shortfall_weight * short,
         penalty_unserved=config.unserved_penalty * n_unserved,
     )
     return cost, dict(
         distance=distance, energy_kwh=energy, charged_kwh=charged,
+        shortfall_kwh=short,
         lateness=lateness, n_late=n_late, n_served=n_served, vehicles=n_used,
         n_rejected=len(state.rejected), n_unserved=len(state.unserved),
         n_stranded=len(state.stranded), n_cancelled=len(state.cancelled),
@@ -97,6 +100,10 @@ def check_run(state: FleetState, instance: Instance, vehicle: Vehicle) -> None:
                 raise AssertionError(f"vehicle {vid}: time runs backwards at {b}")
             if not floor - TOL <= b.soc_kwh <= full + TOL:
                 raise AssertionError(f"vehicle {vid}: charge out of range at {b}")
+            # Coming home with less than the reserve is costed; less than the
+            # floor, anywhere, must not happen.
+            if b.shortfall_kwh > TOL + (vehicle.home_reserve_kwh if b.node == 0 else 0):
+                raise AssertionError(f"vehicle {vid}: ran out of charge at {b}")
         load = 0.0
         for n in vs.executed:
             if n == 0:

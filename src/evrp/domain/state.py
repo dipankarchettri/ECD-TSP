@@ -32,6 +32,7 @@ class StopRecord:
     departure_s: float
     charge_kwh: float
     soc_kwh: float  # on leaving
+    shortfall_kwh: float = 0.0  # energy missing on arrival
 
 
 @dataclass

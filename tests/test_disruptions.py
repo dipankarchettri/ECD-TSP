@@ -3,6 +3,8 @@ come from what the vehicles really did (docs/05 sec 5.1-5.7)."""
 
 from __future__ import annotations
 
+import dataclasses
+
 import numpy as np
 import pytest
 
@@ -241,6 +243,33 @@ def test_outage_waits_for_repair_when_that_is_the_only_station():
     assert charged.departure_s == pytest.approx(100.0 + charged.charge_kwh / 10.0)
     # And a later re-plan still knows about the closure while it lasts.
     assert run.state.conditions.closures[2] == (1.0, 100.0)
+
+
+def test_closed_station_on_the_frozen_stretch_is_not_skipped_at_any_price():
+    """Regression: skipping it was judged by the route behind the frozen part
+    only, so running dry before that point cost nothing."""
+    inst, model = _world(
+        [(0, 0), (40, 0), (40, 6)], station_at=[(42, 0)], capacity_kwh=60.0)
+    run = _Run(inst, model, [[0, 1, 3, 2, 0]], commit_horizon_s=1e6)
+    run.advance(1.0)
+    assert run.state.vehicles[0].planned == []
+    run.fire(EventType.STATION_OUTAGE, 1.0, station_idx=0, duration_s=99.0)
+    run.advance(np.inf)
+    vs = run.state.vehicles[0]
+    assert vs.executed == [0, 1, 3, 2, 0]
+    assert sum(s.shortfall_kwh for s in vs.log) == pytest.approx(0.0)
+    assert next(s for s in vs.log if s.node == 3).departure_s > 100.0
+
+
+def test_going_home_on_the_end_reserve_beats_dropping_a_customer():
+    inst, model = _world([(0, 0), (40, 0)], capacity_kwh=100.0)
+    inst = dataclasses.replace(inst, vehicles=(
+        dataclasses.replace(inst.vehicles[0], soc_end_frac=0.3),))
+    run = _Run(inst, model, [[0, 1, 0]])
+    run.fire(EventType.VEHICLE_BREAKDOWN, 1.0, vehicle_id=0, severity="partial")
+    run.advance(np.inf)
+    assert run.state.vehicles[0].executed == [0, 1, 0]
+    assert run.state.stranded == run.state.unserved == []
 
 
 def test_replans_know_about_an_outage_from_an_earlier_event():

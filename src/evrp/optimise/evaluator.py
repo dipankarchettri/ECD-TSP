@@ -92,6 +92,9 @@ class EvaluationResult:
     # nodes are executed by a given clock time (evrp.dynamic.rolling).
     arrival_s: list[float] = field(default_factory=list)
     departure_s: list[float] = field(default_factory=list)
+    # Per position: energy missing on arrival. The walk goes on from the floor,
+    # so soc_arrival alone never shows a shortage.
+    shortfall_kwh: list[float] = field(default_factory=list)
 
 
 def planning_temperature_c(
@@ -116,9 +119,11 @@ def energy_to_next_charge_stop(
     payload_kg: float,
     stations: dict[int, Station],
     temp_c: float = 22.0,
+    home_reserve_kwh: float = 0.0,
 ) -> float:
     """Energy needed from position `pos` (a station just arrived at) until
-    the NEXT station or the depot, whichever comes first.
+    the NEXT station or the depot, whichever comes first; at the depot
+    `home_reserve_kwh` has to be left over.
 
     The "greedy" charge policy means "charge only what's needed" -- but
     what's needed to do WHAT? Charging only enough for the immediate next
@@ -156,7 +161,7 @@ def energy_to_next_charge_stop(
             Arc(prev, curr, float(dist[prev, curr]), float(dur[prev, curr]), arc_elev),
             payload_kg, temp_c,
         )
-        peak = max(peak, total)
+        peak = max(peak, total + (home_reserve_kwh if curr == 0 else 0.0))
         if curr == 0 or curr in stations:
             break
         payload_kg += instance.customers_by_id(curr).demand_kg
@@ -301,6 +306,7 @@ def evaluate_route(
     charge_cost = 0.0
 
     soc_arrival: list[float] = []
+    short: list[float] = [0.0]
     charge_kwh: dict[int, float] = {}
     n = len(route_nodes)
 
@@ -346,9 +352,10 @@ def evaluate_route(
 
         # Record SOC shortfall on arrival (when at floor, before station refuel
         # or next arc). Stations then restore; customers trip elastic slack.
-        if soc_kwh < soc_min_kwh:
-            soc_shortfall += soc_min_kwh - soc_kwh
-            soc_kwh = soc_min_kwh
+        needed = soc_min_kwh + (vehicle.home_reserve_kwh if curr == 0 else 0.0)
+        short.append(max(0.0, needed - soc_kwh))
+        soc_shortfall += short[-1]
+        soc_kwh = max(soc_kwh, soc_min_kwh)
 
         # ---- Time window propagation: earliest-feasible schedule ----
         arrival = depart + (
@@ -385,7 +392,7 @@ def evaluate_route(
             else:
                 needed = energy_to_next_charge_stop(
                     route_nodes, pos, instance, energy_model, payload_kg,
-                    stations, plan_temp_c,
+                    stations, plan_temp_c, vehicle.home_reserve_kwh,
                 )
                 # Only the shortfall: charge already on board counts.
                 shortfall = needed - (soc_kwh - soc_min_kwh)
@@ -450,6 +457,7 @@ def evaluate_route(
         charge_kwh=charge_kwh,
         arrival_s=arrivals,
         departure_s=departures,
+        shortfall_kwh=short,
     )
 
 

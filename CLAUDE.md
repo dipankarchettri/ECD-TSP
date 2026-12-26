@@ -96,6 +96,11 @@ python scripts/run_e4.py --config configs/experiment/e4_dynamic.yaml  # dynamic 
 - Dynamic results from before 2026-12-27 are invalid for a second reason: `P0` appended
   new orders to the end of the nearest route instead of inserting them at the cheapest
   feasible place, and lateness was never costed (docs/05 sec 5.8).
+- Until 2026-12-27 only the LP enforced the end reserve (docs/03 eq. 16); the evaluator,
+  the compiled kernel and the exact MILP did not, and the MILP also ignored charge bought at
+  a last stop before the depot. Bengaluru results from before then came home with too little
+  charge. `evaluate_route` continues from the floor after a shortage, so read
+  `shortfall_kwh`, never `soc_arrival`, to find one.
 - Final figures of a dynamic run come from the vehicles' logs (`evrp.dynamic.kpi`). Never
   re-simulate the final routes: that loses every delay.
 
