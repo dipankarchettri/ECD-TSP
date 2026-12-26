@@ -10,8 +10,9 @@ Station placement. For a fixed customer sequence, stations are chosen by a
 labelling dynamic programme rather than by patching the first SoC violation. A
 label is "arrived at station f in gap k" with (cost, time, usable charge); it
 is extended over the following customers to a next station or to the depot.
-The charge taken at f is the greedy amount of `evaluate_route`: exactly what
-is needed to reach the next stop. Only the `n_candidates` smallest-detour
+The charge taken at f is that of `evaluate_route`: what is needed to reach
+the next stop, in a second pass topped up during time the vehicle would
+otherwise spend waiting. Only the `n_candidates` smallest-detour
 stations are tried per gap and a bounded number of labels kept per gap, so
 this is a beam search, not a proof of optimality.
 
@@ -40,7 +41,7 @@ from evrp.optimise.types import CostWeights
 INF = np.inf
 EPS = 1e-9
 N_CANDIDATES = 5  # stations tried per gap, before any widening
-BUCKET = 6  # labels kept per gap and tier
+BUCKET = 16  # labels kept per gap and tier
 
 
 class Problem(NamedTuple):
@@ -79,6 +80,7 @@ class Problem(NamedTuple):
     energy_floor: float
     min_price: float
     per_distance: float
+    kwh_value: float  # money and time a kWh on board saves later, at least
 
 
 class Work(NamedTuple):
@@ -97,6 +99,7 @@ class Work(NamedTuple):
     lab_parent: np.ndarray
     bucket: np.ndarray  # [gap, tier, slot] -> label
     n_bucket: np.ndarray
+    idle: np.ndarray  # [0] > 0: some stop had idle time to charge in
     close_cost: np.ndarray
     close_label: np.ndarray
     close_s1: np.ndarray
@@ -105,7 +108,7 @@ class Work(NamedTuple):
 
 def make_work(n_customers: int) -> Work:
     g = n_customers + 2
-    n_lab = g * 2 * BUCKET * 4
+    n_lab = g * 2 * BUCKET * 8
     return Work(
         load=np.zeros(g + 1), to_go=np.zeros(g + 1),
         to_go_time=np.zeros(g + 1), to_go_kwh=np.zeros(g + 1),
@@ -113,7 +116,7 @@ def make_work(n_customers: int) -> Work:
         lab_station=np.zeros(n_lab, np.int64), lab_gap=np.zeros(n_lab, np.int64),
         lab_parent=np.zeros(n_lab, np.int64),
         bucket=np.zeros((g, 2, BUCKET), np.int64),
-        n_bucket=np.zeros((g, 2), np.int64),
+        n_bucket=np.zeros((g, 2), np.int64), idle=np.zeros(1),
         close_cost=np.zeros(g), close_label=np.zeros(g, np.int64),
         close_s1=np.zeros(g, np.int64), close_s2=np.zeros(g, np.int64),
     )
@@ -278,6 +281,8 @@ def build_problem(
             float(c_vehicle),
             bool(np.allclose(instance.distance_m, instance.distance_m.T)),
             energy_floor, float(price[ids].min()) if ids else 0.0, per_distance,
+            objective.battery * float(price[ids].min())
+            + objective.time * float(time_per_kwh[ids].min()) if ids else 0.0,
         )
 
     n_st = len(instance.stations) if use_stations and energy_model is not None else 0
@@ -331,8 +336,10 @@ def _add_label(p, w, n_lab, gap, tier, nxt, st, cost, time, soc, parent):
         return n_lab
     nb = w.n_bucket[gap, tier]
     slot = -1
+    # When the bucket is full the label with the worst prospects goes: money
+    # spent and time used, less what the charge on board is worth.
     worst = -1
-    worst_cost = cost
+    worst_merit = cost + p.w_time * time - p.kwh_value * soc
     for k in range(nb):
         o = w.bucket[gap, tier, k]
         if w.lab_station[o] == st:
@@ -347,8 +354,9 @@ def _add_label(p, w, n_lab, gap, tier, nxt, st, cost, time, soc, parent):
                 and soc >= w.lab_soc[o]
             ):
                 slot = k
-        if w.lab_cost[o] > worst_cost:
-            worst, worst_cost = k, w.lab_cost[o]
+        merit = w.lab_cost[o] + p.w_time * w.lab_time[o] - p.kwh_value * w.lab_soc[o]
+        if merit > worst_merit:
+            worst, worst_merit = k, merit
     if slot < 0:
         if nb < BUCKET:
             slot = nb
@@ -373,7 +381,22 @@ def _leg_cost(p, dist, energy, kwh, st):
 
 
 @njit(cache=True)
-def _extend(p, w, seq, t_last, n_lab, label, final_only, relaxed, omega_tw, ub):
+def _top_up(w, kwh, s, rate, room, idle_until, top_up):
+    """Extra charge that fits before `idle_until` (see evaluator._idle_until).
+    Without `top_up` only notes that there was some."""
+    if rate <= 0.0 or idle_until <= s + EPS or room <= kwh + EPS:
+        return kwh, s
+    if not top_up:
+        w.idle[0] = 1.0
+        return kwh, s
+    extra = min(room - kwh, (idle_until - s) / rate)
+    return kwh + extra, s + extra * rate
+
+
+@njit(cache=True)
+def _extend(
+    p, w, seq, t_last, n_lab, label, final_only, relaxed, omega_tw, ub, top_up,
+):
     """Drive on from a stop (label, or the depot when label < 0): close the
     route after each reachable customer and open labels at the next stations.
     Returns (new label count, last customer index closed directly)."""
@@ -418,6 +441,7 @@ def _extend(p, w, seq, t_last, n_lab, label, final_only, relaxed, omega_tw, ub):
                 # Straight home.
                 e = _energy(p, c, 0, w.load[t + 1])
                 need = max(peak, used + e)
+                home = False
                 if need <= budget:
                     closed = t
                     kwh = max(0.0, need - soc)
@@ -433,13 +457,16 @@ def _extend(p, w, seq, t_last, n_lab, label, final_only, relaxed, omega_tw, ub):
                         cost0 + _leg_cost(p, dist + p.dist[c, 0], used + e, kwh, frm)
                         + p.w_time * arr
                     )
+                    home = late == 0.0
                     if late > 0.0:
                         total = total + omega_tw * late if relaxed else INF
                     if total < w.close_cost[t]:
                         w.close_cost[t], w.close_label[t] = total, label
                         w.close_s1[t] = w.close_s2[t] = -1
-                elif on_time:
-                    # Home through one, or if needed two, more stations.
+                if not home and on_time:
+                    # Home through one, or if needed two, more stations: the
+                    # charge does not reach, or buying it all before these
+                    # customers would make one of them late.
                     for k in range(n_cand):
                         g = p.cand[c, 0, k]
                         if g < 0:
@@ -449,7 +476,9 @@ def _extend(p, w, seq, t_last, n_lab, label, final_only, relaxed, omega_tw, ub):
                         if need > budget:
                             continue
                         kwh = max(0.0, need - soc)
-                        s = ready + kwh * rate
+                        kwh, s = _top_up(
+                            w, kwh, ready + kwh * rate, rate, room,
+                            min(latest, earliest - drive), top_up)
                         at_g = max(s + drive, earliest) + p.dur[c, g]
                         at_g = max(at_g, p.tw_start[g])
                         if s > latest + EPS or at_g > p.tw_end[g] + EPS:
@@ -498,7 +527,9 @@ def _extend(p, w, seq, t_last, n_lab, label, final_only, relaxed, omega_tw, ub):
             if need > budget:
                 continue
             kwh = max(0.0, need - soc)
-            s = ready + kwh * rate
+            kwh, s = _top_up(
+                w, kwh, ready + kwh * rate, rate, room,
+                min(latest, earliest - drive), top_up)
             at_g = max(max(s + drive, earliest) + p.dur[prev, g], p.tw_start[g])
             if s > latest + EPS or at_g > p.tw_end[g] + EPS:
                 continue
@@ -579,20 +610,29 @@ def _solve_from(p, w, seq, m, final_only, relaxed, omega_tw, ub=INF):
             w.to_go_kwh[t] = w.to_go_kwh[t + 1] + _energy(p, c, nxt, w.load[t + 1])
         # Last slot: when the whole route ends at the earliest.
         w.to_go_time[-1] = depart + p.dur[prev, 0]
-    n_lab, closed = _extend(
-        p, w, seq, t_last, 0, -1, final_only, relaxed, omega_tw, ub)
-    if closed == t_last:
-        return t_last + 1  # the battery alone covers every segment
-    for gap in range(t_last + 1):
-        for tier in range(2):
-            k = 0
-            while k < w.n_bucket[gap, tier]:
-                n_lab, _ = _extend(
-                    p, w, seq, t_last, n_lab, w.bucket[gap, tier, k],
-                    final_only, relaxed, omega_tw,
-                    min(ub, w.close_cost[t_last]),
-                )
-                k += 1
+    # Charging in idle time never hurts when charge has no price, so then the
+    # plain pass is skipped; otherwise both rules are tried.
+    n_lab = 0
+    w.idle[0] = 1.0 if p.w_battery == 0.0 else 0.0
+    for top_up in (False, True):
+        if top_up != (w.idle[0] > 0.0):
+            continue
+        for gap in range(t_last + 1):
+            w.n_bucket[gap, 0] = w.n_bucket[gap, 1] = 0
+        n_lab, closed = _extend(
+            p, w, seq, t_last, n_lab, -1, final_only, relaxed, omega_tw, ub, top_up)
+        if closed == t_last:
+            break  # the battery alone covers every segment
+        for gap in range(t_last + 1):
+            for tier in range(2):
+                k = 0
+                while k < w.n_bucket[gap, tier]:
+                    n_lab, _ = _extend(
+                        p, w, seq, t_last, n_lab, w.bucket[gap, tier, k],
+                        final_only, relaxed, omega_tw,
+                        min(ub, w.close_cost[t_last]), top_up,
+                    )
+                    k += 1
     return t_last + 1
 
 

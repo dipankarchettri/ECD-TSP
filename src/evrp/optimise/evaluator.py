@@ -162,13 +162,34 @@ def energy_to_next_charge_stop(
     return peak
 
 
+def _idle_until(
+    route_nodes: list[int], pos: int, instance: Instance,
+    stations: Mapping[int, Station],
+) -> float:
+    """Latest departure from the stop at `pos` that delays neither a customer
+    before the next charging stop nor the arrival there. -inf when no charging
+    stop follows (extra charge would be wasted) or no wait lies in between."""
+    drive, earliest, latest = 0.0, -np.inf, np.inf
+    for a, b in pairwise(route_nodes[pos:]):
+        if b == 0:
+            return -np.inf
+        if b in stations:
+            return min(latest, earliest - drive)
+        leg = float(instance.duration_s[a, b])
+        c = instance.customers_by_id(b)
+        latest = min(latest, c.tw_end - drive - leg)
+        earliest = max(earliest + leg, c.tw_start) + c.service_time_s
+        drive += leg + c.service_time_s
+    return -np.inf
+
+
 def evaluate_route(
     route_nodes: list[int],
     instance: Instance,
     energy_model: EnergyModel | None,
     vehicle: Vehicle,
     stations: dict[int, Station],
-    charge_policy: str = "greedy",
+    charge_policy: str = "idle",
     charge_weights: CostWeights | None = None,
     start_time_s: float | None = None,
     start_soc_kwh: float | None = None,
@@ -188,7 +209,13 @@ def evaluate_route(
         with no physical energy model, e.g. Solomon).
     vehicle : vehicle specification
     stations : dict of station ID -> Station
-    charge_policy : "greedy" (charge only what's needed) or "full" (charge to capacity)
+    charge_policy : how much to charge at each stop.
+        "greedy": just enough to reach the next stop (RQ1's A1).
+        "full": to capacity.
+        "idle" (default): greedy, or greedy plus whatever fits into time the
+        vehicle would otherwise spend waiting for a customer's window,
+        whichever serves this route better. Buying early in idle time can
+        save time at a later stop where there is none to spare.
     start_time_s, start_soc_kwh : where a mid-route walk starts. By
         default a route leaves route_nodes[0] (the depot) when the depot
         opens, with soc_init. A rolling-horizon re-plan instead starts at
@@ -202,8 +229,21 @@ def evaluate_route(
     Returns EvaluationResult with CostBreakdown, feasibility flag, SoC history,
     violations dict, and per-position charge_kwh.
     """
+    if charge_policy == "idle":
+        args = (route_nodes, instance, energy_model, vehicle, stations)
+        rest = (charge_weights, start_time_s, start_soc_kwh)
+        plain = evaluate_route(*args, "greedy", *rest)
+        if energy_model is None or sum(n in stations for n in route_nodes) < 2:
+            return plain
+        early = evaluate_route(*args, "top_up", *rest)
+
+        def badness(r: EvaluationResult) -> tuple[float, float]:
+            return sum(r.violations.values()), r.cost.battery + r.cost.time
+
+        return early if badness(early) < badness(plain) else plain
+
     weights = charge_weights or CostWeights()
-    assert charge_policy in ("greedy", "full"), (
+    assert charge_policy in ("greedy", "full", "top_up"), (
         f"unknown charge_policy: {charge_policy}"
     )
 
@@ -329,6 +369,12 @@ def evaluate_route(
                 # Only the shortfall: charge already on board counts.
                 shortfall = needed - (soc_kwh - soc_min_kwh)
                 charge = max(0.0, min(soc_max_kwh - soc_kwh, shortfall))
+                if charge_policy == "top_up":
+                    per_kwh = instance.time_units_per_hour / sta.power_kw
+                    idle = _idle_until(route_nodes, pos, instance, stations) - (
+                        start + charge * per_kwh)
+                    charge += max(
+                        0.0, min(soc_max_kwh - soc_kwh - charge, idle / per_kwh))
 
             if charge > 0:
                 soc_kwh += charge
@@ -396,7 +442,7 @@ def compute_routes_cost(
     omega_cap: float = 0.0,
     omega_tw: float = 0.0,
     omega_soc: float = 0.0,
-    charge_policy: str = "greedy",
+    charge_policy: str = "idle",
     charge_weights: CostWeights | None = None,
     start_time_s: float | None = None,
     start_soc_kwh: float | None = None,
@@ -428,14 +474,12 @@ def compute_routes_cost(
     Matches solve_charging_lp's identical `nd.price + weights.degradation`
     formula (lp_charging.py) for consistency across T0/T1/T2.
 
-    charge_policy: passed straight to evaluate_route. Default "greedy"
-    matches the GA's own routes (built by insert_stations + evaluate_route
-    with the same default). Pass "full" only when comparing against a
-    route whose charging was decided by a look-ahead optimiser (the T1 LP
-    or the exact MILP) -- "greedy"'s myopic (next-arc-only) charge amount
-    will show a false SoC shortfall on such routes even when they are
-    genuinely feasible under optimal charging (see m7.md's fourteenth
-    finding; tests/test_milp_exact.py cross-checks this directly).
+    charge_policy: passed straight to evaluate_route. The default is the
+    rule the GA's own routes are planned with (optimise/kernel.py).
+    Pass "full" only when comparing against a route whose charging was
+    decided by the T1 LP or the exact MILP, which may move charge between
+    stops in ways no fixed rule reproduces (m7.md's fourteenth finding;
+    tests/test_milp_exact.py cross-checks this directly).
 
     start_time_s / start_soc_kwh: passed to evaluate_route for every route;
     used to cost one vehicle's remaining plan from its current position

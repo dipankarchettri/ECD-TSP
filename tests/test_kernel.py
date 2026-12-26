@@ -7,6 +7,7 @@ import itertools
 
 import numpy as np
 import pytest
+from scipy.optimize import linprog
 
 from evrp.config import ObjectiveWeights
 from evrp.data.benchmark import parse_schneider
@@ -18,6 +19,7 @@ from evrp.domain.entities import (
     Station,
     Vehicle,
 )
+from evrp.ga.local_search import _station_free
 from evrp.model.energy import (
     AbstractUnitRateModel,
     ConstantRateModel,
@@ -86,7 +88,7 @@ def test_every_plan_is_feasible_and_costed_like_evaluate_route(name):
     obj = ObjectiveWeights()
     p = build_problem(inst, vehicle, model, c_vehicle=1000.0, objective=obj)
     w = make_work(len(inst.customers))
-    with_stations = 0
+    with_stations = exact = total = 0
     for seq in _random_routes(inst, np.random.default_rng(1), 400, 9):
         route = route_for(p, w, seq)
         if route is None:
@@ -95,9 +97,15 @@ def test_every_plan_is_feasible_and_costed_like_evaluate_route(name):
         res = evaluate_route(route, inst, model, vehicle, stations)
         assert [n for n in route if n and n not in stations] == seq
         assert res.feasible, (route, res.violations)
-        assert cost == pytest.approx(1000.0 + obj.apply(res.cost), rel=1e-9)
+        # The evaluator tries both charging rules on the final stops; the beam
+        # may have dropped the better one. Never the other way round.
+        real = 1000.0 + obj.apply(res.cost)
+        assert real <= cost * (1 + 1e-9)
+        exact += cost == pytest.approx(real, rel=1e-9)
+        total += 1
         with_stations += any(n in stations for n in route)
     assert with_stations > 10
+    assert exact >= 0.98 * total
 
 
 @pytest.mark.parametrize("model", [ConstantRateModel(0.2), PhysicsModel()])
@@ -195,3 +203,69 @@ def test_relaxed_mode_prices_lateness_like_evaluate_route():
             ObjectiveWeights().apply(res.cost) + 7.0 * res.violations["time_window"])
         late += res.violations["time_window"] > 0
     assert late > 5
+
+
+def _lp_feasible(p, route):
+    """Is there any choice of charges that makes this node sequence work?
+    Decided by a linear programme over departure times and charges."""
+    m = len(route)
+    n_c = p.n_customers
+    a_ub, b_ub, used = [], [], 0.0
+    for k in range(m - 1):
+        row = np.zeros(2 * m)
+        row[k], row[k + 1] = 1.0, -1.0
+        row[m + k] = p.time_per_kwh[route[k]]
+        a_ub.append(row)
+        b_ub.append(-p.dur[route[k], route[k + 1]] - p.service[route[k]])
+    for k in range(1, m):
+        used += p.a_kwh[route[k - 1], route[k]]
+        arrive, leave = np.zeros(2 * m), np.zeros(2 * m)
+        arrive[m : m + k] = -1.0
+        leave[m : m + k + 1] = 1.0
+        a_ub += [arrive, leave]
+        b_ub += [p.soc_start - used, used + p.soc_range - p.soc_start]
+    bounds = [(p.tw_start[n], p.tw_end[n]) for n in route] + [
+        (0.0, p.soc_range if n > n_c else 0.0) for n in route]
+    return linprog(
+        np.zeros(2 * m), A_ub=np.array(a_ub), b_ub=np.array(b_ub), bounds=bounds,
+    ).status == 0
+
+
+@pytest.mark.parametrize("name", ["c103C5", "r104C5", "rc105C5", "c101C5"])
+def test_no_station_plan_with_any_charges_is_shorter(name):
+    """The strongest check of the kernel's charging rule: for every sequence
+    that needs charging, no placement of up to three stops is shorter, even
+    if an LP may choose the amounts freely. This found two gaps on
+    2026-12-27: idle time was not used for charging, and a last stop was not
+    tried when going straight home was late rather than out of range."""
+    inst, model = _schneider(name)
+    p = build_problem(inst, inst.vehicles[0], model, 0.0, ObjectiveWeights(
+        energy=0.0, time=0.0, battery=0.0))
+    w = make_work(5)
+    ids = [s.id for s in inst.stations]
+    stops = [(a,) for a in ids] + [(a, b) for a in ids for b in ids if a != b]
+    checked = 0
+    for size in range(1, 6):
+        for seq in itertools.permutations(range(1, 6), size):
+            bound, exact = _station_free(p, np.array(seq), size)
+            if np.isinf(bound) or np.isfinite(exact):
+                continue  # impossible, or no charge needed
+            cost = sequence_cost(p, w, np.array(seq), size)
+            base = [0, *seq, 0]
+            shorter = []
+            for q in (1, 2, 3):
+                for gaps in itertools.combinations(range(size + 1), q):
+                    for chosen in itertools.product(stops, repeat=q):
+                        if sum(map(len, chosen)) > 3:
+                            continue
+                        at = dict(zip(gaps, chosen))
+                        route = [
+                            n for g, c in enumerate(base) for n in (c, *at.get(g, ()))]
+                        length = sum(
+                            p.dist[a, b] for a, b in itertools.pairwise(route))
+                        if length < cost - 1e-6:
+                            shorter.append(route)
+            for route in shorter:
+                assert not _lp_feasible(p, route), (seq, cost, route)
+            checked += 1
+    assert checked > 5

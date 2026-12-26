@@ -182,7 +182,7 @@ that is over 20 minutes per run. Unacceptable for 30-seed experiments.
 
 | Tier | Method | Cost | Used for |
 |---|---|---|---|
-| T0 | Greedy charge-to-feasible sweep (charge minimum needed to reach next station or depot) | ~10 µs | Every individual, every generation |
+| T0 | Greedy charge-to-feasible sweep (minimum needed to reach the next station or depot, plus whatever fits into time otherwise spent waiting, if that serves the route better) | ~10 µs | Every individual, every generation |
 | T1 | Linear-power LP (elastic, with duals) | ~3.5 ms measured, 21-node route | Top 20% of population, every generation |
 | T2 | SOS2 MILP (exact CC-CV curve) + ToU fixed-point iteration | ~21 ms measured, 21-node route | Elites only, every `k=10` generations; and the final solution |
 
