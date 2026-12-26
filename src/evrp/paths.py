@@ -36,9 +36,8 @@ def data_instances_dir() -> Path:
 
 
 # One-shot sanity check on import — fails loudly if resolver points at
-# the package instead of the repo root.
+# the package instead of the repo root. The folder may have any name.
 _root = project_root()
-assert _root.name == "ECD-TSP", f"project_root() resolved to {_root}, expected ECD-TSP"
-assert (_root / "src").exists(), (
+assert (_root / "src" / "evrp").exists(), (
     f"project_root() {_root} has no src/ — resolver is wrong"
 )

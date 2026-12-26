@@ -38,8 +38,12 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+from api.auth import RequireLogin  # noqa: E402
+from api.auth import router as auth_router  # noqa: E402
 from api.live.ws import router as live_router  # noqa: E402
 
+app.add_middleware(RequireLogin)
+app.include_router(auth_router)
 app.include_router(live_router)
 
 

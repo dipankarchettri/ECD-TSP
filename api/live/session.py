@@ -85,7 +85,7 @@ TICK_INTERVAL_S = 0.1  # real seconds between position updates during playback
 # real seconds (Instance.time_units_per_hour) and rolling-horizon replans.
 # 3: rebuilt solver.
 STATIC_SOLVE_CACHE_VERSION = 3
-GA_CONFIG_PATH = ROOT / "configs" / "live_dashboard.yaml"
+SETTINGS = yaml.safe_load((ROOT / "configs" / "live_dashboard.yaml").read_text())
 
 
 @dataclass
@@ -108,7 +108,7 @@ class LiveConfig:
 
     def ga_config(self) -> GAConfig:
         return GAConfig(**{
-            **yaml.safe_load(GA_CONFIG_PATH.read_text()),
+            **SETTINGS["ga"],
             "budget_seconds": self.static_budget_seconds, **self.ga_overrides,
         })
 
@@ -137,7 +137,7 @@ class LiveConfig:
 def _energy_model(name: str) -> EnergyModel:
     if name == "physics":
         return PhysicsModel()
-    return ConstantRateModel(0.15)
+    return ConstantRateModel(SETTINGS["constant_rate_kwh_per_km"])
 
 
 def _stop_dicts(timeline: VehicleTimeline) -> list[dict]:

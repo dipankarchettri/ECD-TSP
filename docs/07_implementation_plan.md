@@ -61,7 +61,7 @@ evrp-dynamic/
 ├── scripts/
 │   ├── build_instance.py
 │   ├── run_static.py
-│   ├── run_dynamic.py
+│   ├── run_e2.py ... run_e5.py   # experiments of docs/08
 │   └── run_experiment.py
 ├── tests/
 │   ├── test_energy.py

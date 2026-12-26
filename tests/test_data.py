@@ -954,7 +954,8 @@ class TestProjectRootResolver:
     def test_resolves_to_ecd_tsp(self):
         from evrp.paths import project_root
 
-        assert project_root().name == "ECD-TSP"
+        text = (project_root() / "pyproject.toml").read_text()
+        assert 'name = "evrp-dynamic"' in text
 
     def test_src_dir_exists(self):
         from evrp.paths import project_root
@@ -965,9 +966,10 @@ class TestProjectRootResolver:
         """Naive parent.parent.parent from src/evrp/data/... points at src/.
         A resolver that stops there would lack pyproject.toml and a data/ dir."""
         import evrp.data.cache as cache_mod
+        from evrp.paths import project_root
 
         naive = Path(cache_mod.__file__).resolve().parent.parent.parent
-        assert naive.name != "ECD-TSP", "Naive resolver shouldn't resolve to repo root"
+        assert naive != project_root(), "Naive resolver shouldn't find the repo root"
         assert not (naive / "pyproject.toml").exists(), (
             f"Naive resolver at {naive} shouldn't find pyproject.toml"
         )

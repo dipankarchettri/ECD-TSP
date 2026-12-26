@@ -1,12 +1,16 @@
-# GA settings of the live dashboard's static solve and re-plans
-# (api/live/session.py). The time budget comes from the run form.
+# Settings of the live dashboard (api/live/session.py).
+
+constant_rate_kwh_per_km: 0.15  # energy_model "constant_rate"
+
+# The static solve and the re-plans. The time budget comes from the run form.
 # Same settings as configs/experiment/e2_static.yaml, where they were tuned.
-population_size: 10
-offspring_per_generation: 20
-use_local_search: true
-p_ls: 0.30
-use_biased_fitness: true
-n_elite: 4
-n_close: 3
-fleet_reduction_evals: 1000
-p_ruin: 0.80
+ga:
+  population_size: 10
+  offspring_per_generation: 20
+  use_local_search: true
+  p_ls: 0.30
+  use_biased_fitness: true
+  n_elite: 4
+  n_close: 3
+  fleet_reduction_evals: 1000
+  p_ruin: 0.80

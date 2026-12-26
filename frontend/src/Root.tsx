@@ -1,5 +1,6 @@
 import { BrowserRouter, NavLink, Navigate, Route, Routes } from 'react-router-dom'
 import App from './App'
+import { LoginGate } from './components/LoginGate'
 import { LiveProvider, useLive } from './lib/LiveProvider'
 import { DAY_START_HOUR } from './lib/config'
 import { formatClock } from './lib/live'
@@ -70,6 +71,7 @@ function Sidebar() {
 export default function Root() {
   return (
     <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+      <LoginGate>
       <LiveProvider>
         <div className="shell">
           <Sidebar />
@@ -86,6 +88,7 @@ export default function Root() {
           </main>
         </div>
       </LiveProvider>
+      </LoginGate>
     </BrowserRouter>
   )
 }

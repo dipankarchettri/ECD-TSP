@@ -103,7 +103,7 @@ Outstanding work from M6 defects and future milestones.
 | `src/evrp/model/energy.py` | ConstantRateModel, PhysicsModel |
 | `src/evrp/config.py` | GAConfig, CostConfig, TopLevelConfig |
 | `scripts/run_static.py` | Static instance runner |
-| `scripts/run_dynamic.py` | Dynamic simulation runner |
+| `scripts/run_e2.py`, `run_e3.py`, `run_e4.py`, `run_e5.py` | Experiments of docs/08, one YAML each |
 | `scripts/run_ablation.py` | M6 ablation: 4 configs x N seeds |
 | `tests/test_milestone5.py` | GA core tests (chromosome, operators, engine) |
 | `tests/test_cost_consistency.py` | Cost formula consistency regression tests |

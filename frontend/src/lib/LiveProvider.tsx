@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
-import { apiPost } from './api'
+import { apiPost, checkSession } from './api'
 import { applyMessage, emptyRun, type RunState, type StartConfig } from './live'
 
 type LiveContextValue = {
@@ -62,6 +62,7 @@ export function LiveProvider({ children }: { children: ReactNode }) {
       ws.onclose = () => {
         setConnected(false)
         if (closed) return
+        void checkSession() // a refused socket looks like a dropped one
         retryTimer = window.setTimeout(connect, retryMs)
         retryMs = Math.min(retryMs * 2, RECONNECT_MAX_MS)
       }

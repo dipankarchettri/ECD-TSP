@@ -67,6 +67,27 @@ python code/lp_charging.py --demo
 
 ---
 
+## Run it
+
+```bash
+pip install -e ".[dev,data,api]" && npm --prefix frontend ci
+
+scripts/demo.sh start    # dashboard on http://127.0.0.1:8702
+scripts/demo.sh share    # the same on a public ngrok URL, behind a password
+scripts/demo.sh stop
+
+make check                      # Python tests and lint
+npm --prefix frontend test      # dashboard logic
+python scripts/run_e4.py --config configs/experiment/e4_dynamic.yaml   # E2 to E5 alike
+```
+
+`share` prints the password: `EVRP_PASSWORD` if set, else one it generates and
+keeps in `.demo/password`. Setting `EVRP_PASSWORD` protects `start` as well.
+Benchmark and city instances (`data/instances/`) are not in git; tests that
+need a missing one are skipped.
+
+---
+
 ## Three things that will make examiners take this seriously
 
 1. **Elastic LP for graded infeasibility.** Don't let the LP return

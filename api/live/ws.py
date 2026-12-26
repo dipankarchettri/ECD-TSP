@@ -29,11 +29,12 @@ import asyncio
 import json
 import re
 import time
+from typing import Literal
 
 from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, field_validator
 
-from api.live.session import TRANSCRIPT_DIR, LiveConfig, LiveSession
+from api.live.session import ROOT, TRANSCRIPT_DIR, LiveConfig, LiveSession
 
 router = APIRouter()
 
@@ -41,18 +42,29 @@ _TRANSCRIPT_NAME = re.compile(r"^live_[0-9a-f]+_\d+$")
 
 
 class StartRequest(BaseModel):
+    """What a visitor may ask for. The bounds keep one request from tying up
+    the machine; within them any run is legitimate."""
+
     instance_path: str = "data/instances/bengaluru_n100_seed42.json"
-    seed: int = 1
-    policy_name: str = "P2"
-    speed_multiplier: float = 120.0
-    new_request_rate: float = 3.0
-    customer_cancel_rate: float = 0.3
-    station_outage_rate: float = 0.2
-    breakdown_rate: float = 0.0
-    traffic_surge_rate: float = 0.0
-    held_out_fraction: float = 0.1
-    static_budget_seconds: float = 30.0
-    energy_model: str = "constant_rate"
+    seed: int = Field(1, ge=0, le=2**31)
+    policy_name: Literal["P0", "P1", "P2", "P3", "P4"] = "P2"
+    speed_multiplier: float = Field(120.0, ge=1, le=100_000)
+    new_request_rate: float = Field(3.0, ge=0, le=60)
+    customer_cancel_rate: float = Field(0.3, ge=0, le=60)
+    station_outage_rate: float = Field(0.2, ge=0, le=60)
+    breakdown_rate: float = Field(0.0, ge=0, le=60)
+    traffic_surge_rate: float = Field(0.0, ge=0, le=60)
+    held_out_fraction: float = Field(0.1, ge=0, le=0.9)
+    static_budget_seconds: float = Field(30.0, gt=0, le=300)
+    energy_model: Literal["constant_rate", "physics"] = "constant_rate"
+
+    @field_validator("instance_path")
+    @classmethod
+    def _known_instance(cls, value: str) -> str:
+        path = (ROOT / value).resolve()
+        if path.parent != (ROOT / "data/instances").resolve() or not path.is_file():
+            raise ValueError("no such instance")
+        return value
 
 
 class LiveManager:

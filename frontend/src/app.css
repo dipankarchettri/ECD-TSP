@@ -382,3 +382,8 @@ a { color: var(--brand); }
   .stat-value { font-size: 22px; }
   .transport-legend { display: none; }
 }
+
+/* Login */
+.login { min-height: 100vh; display: grid; place-items: center; padding: 24px; }
+.login-card { display: grid; gap: 16px; width: min(340px, 100%); padding: 24px; }
+.login-error { color: var(--danger); font-size: 13px; }
