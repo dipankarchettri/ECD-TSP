@@ -1,0 +1,44 @@
+# E2: static validation against the literature (docs/08 sec E2).
+#   python scripts/run_e2.py --config configs/experiment/e2_static.yaml
+#
+# The objective is what the literature reports: fewest vehicles, then distance
+# (energy, time and charging cost weigh nothing here, only constrain).
+#
+# GA settings were chosen on `training_instances` only, 2 seeds x 20 s each.
+# Those rows are flagged in the summary; averages without them are the honest
+# test-set numbers.
+
+instance_dir: data/instances/benchmark/schneider
+best_known: data/instances/benchmark/best_known.yaml
+reference_fleet: configs/experiment/e2_reference_fleet.yaml
+output: results/e2_static_2026-12
+
+seeds: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
+        16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30]
+workers: 6
+# Instances with up to 15 customers stop improving within a second.
+small_budget_seconds: 10
+
+training_instances: [c101_21, c102_21, r101_21, r102_21, rc101_21, rc102_21,
+                     c201_21, r201_21, rc201_21]
+
+ga:
+  population_size: 10
+  offspring_per_generation: 20
+  p_mutation: 0.10
+  crossover_rate: 0.85
+  tournament_size: 3
+  elite_count: 1
+  budget_seconds: 60
+  c_vehicle: 1000.0
+  objective: { distance: 1.0, energy: 0.0, time: 0.0, battery: 0.0 }
+  nn_seed_fraction: 0.25
+  use_local_search: true
+  p_ls: 0.30
+  use_biased_fitness: true
+  n_elite: 4
+  n_close: 3
+  fleet_reduction_evals: 1000
+  p_ruin: 0.80
+  ruin_max_customers: 15
+  ruin_max_evals: 300

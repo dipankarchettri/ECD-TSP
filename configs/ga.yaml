@@ -13,11 +13,20 @@ max_generations: 100000
 seed: 42
 c_vehicle: 1000.0
 nn_seed_fraction: 0.25
+# Objective weights of the variable cost terms (docs/04 sec 4.6)
+objective: { distance: 1.0, energy: 1.0, time: 1.0, battery: 1.0 }
+max_vehicles: null        # fleet cap; null = as many as pay off
+unserved_penalty: 10000.0 # per customer a cap leaves out
+fleet_reduction_evals: 0  # route elimination, 0 = off
+p_ruin: 0.0               # share of offspring from ruin-and-recreate
+ruin_max_customers: 15
+ruin_max_evals: 300
 
 # Milestone 6: local search
 use_local_search: false
 p_ls: 0.20
-ls_max_evals: 200
+ls_max_evals: 20000   # exact route evaluations per call, a safety cap
+ls_neighbours: 20
 ls_time_share_warn: 0.50
 
 # Milestone 6: biased fitness

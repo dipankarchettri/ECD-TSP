@@ -1,8 +1,7 @@
 """Tests for the single-formula cost fix (Milestone 6).
 
 Verifies that compute_routes_cost is the one authoritative cost function,
-and that Individual.cost returns the same value whether or not cached
-routes are set.
+and that Individual.cost, computed from the stored evaluation, agrees with it.
 """
 
 from __future__ import annotations
@@ -10,11 +9,12 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from evrp.config import GAConfig
-from evrp.data.benchmark import parse_solomon
+from evrp.config import GAConfig, ObjectiveWeights
+from evrp.data.benchmark import parse_schneider, parse_solomon
 from evrp.domain.entities import Instance
 from evrp.domain.solution import CostBreakdown
 from evrp.ga.chromosome import Chromosome
+from evrp.ga.engine import _evaluate_chromosome
 from evrp.ga.population import Individual
 from evrp.model.energy import AbstractUnitRateModel
 from evrp.optimise.evaluator import (
@@ -118,41 +118,32 @@ class TestCachedCostConsistency:
             cost=cb, feasible=True, soc_arrival=[], violations={}, charge_kwh={}
         )
 
-        non_cached = Individual(
-            chrom.copy(), eval_result, n_vehicles, instance=inst,
-            vehicle=vehicle, energy_model=energy, station_map=station_map,
-            config=cfg,
-        )
+        non_cached = Individual(chrom.copy(), eval_result, n_vehicles, cfg, routes)
 
         expected = (cfg.c_vehicle * n_vehicles + total_dist
                     + total_energy + total_time)
         assert cached_cost == pytest.approx(expected, rel=1e-10)
         assert non_cached.cost == pytest.approx(expected, rel=1e-10)
 
-    def test_cached_reflects_time_and_energy(self):
-        """Cached cost includes time + energy, not just distance + vehicle."""
-        inst = _c101_instance()
+    @pytest.mark.parametrize("weights", [{}, dict(energy=0, time=0, battery=0)])
+    def test_agrees_on_routes_that_charge(self, weights):
+        """Every component counts once, battery wear included, under any
+        objective weights."""
+        inst = parse_schneider("data/instances/benchmark/schneider/rc101_21.txt")
         vehicle = inst.vehicles[0]
-        energy = AbstractUnitRateModel(rate=0.001)
-        chrom = Chromosome.random(len(inst.customers), np.random.default_rng(42))
-
+        energy = AbstractUnitRateModel(rate=inst.metadata["energy_rate"])
         station_map = {s.id: s for s in inst.stations}
-        cfg = _config()
-        cached_routes = [[0] + list(chrom.genes) + [0]]
-        cached_cost = compute_routes_cost(
-            cached_routes, inst, station_map, energy, vehicle,
-            c_vehicle=cfg.c_vehicle,
-        )
-
-        ind = Individual(
-            chrom, None, instance=inst, vehicle=vehicle,
-            energy_model=energy, station_map=station_map, config=cfg,
-            cached_routes=cached_routes, cached_routes_cost=cached_cost,
-        )
-
-        # distance + energy + time > 0 for a real route
-        assert cached_cost > cfg.c_vehicle
-        assert ind.cost == cached_cost
+        cfg = _config().model_copy(
+            update={"objective": ObjectiveWeights(**weights)})
+        chrom = Chromosome.random(len(inst.customers), np.random.default_rng(42))
+        result, routes = _evaluate_chromosome(
+            chrom, inst, vehicle, energy, station_map)
+        assert result.cost.battery > 0 and result.cost.energy > 0
+        ind = Individual(chrom, result, len(routes), cfg, routes)
+        assert ind.cost == pytest.approx(compute_routes_cost(
+            routes, inst, station_map, energy, vehicle,
+            c_vehicle=cfg.c_vehicle, objective=cfg.objective,
+        ), rel=1e-10)
 
 
 class TestComputeRoutesCostVsEvaluateRoute:

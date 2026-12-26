@@ -10,16 +10,21 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import IntEnum
+from itertools import pairwise
 from typing import Protocol
 
 import numpy as np
 
+from evrp.config import ObjectiveWeights
 from evrp.domain.entities import Arc, Instance, Station, Vehicle
 from evrp.domain.interfaces import Context, Evaluation
 from evrp.domain.solution import CostBreakdown
 from evrp.model.energy import EnergyModel, PhysicsModel
 from evrp.optimise.lp_charging import solve_charging_lp, solve_charging_pwl
 from evrp.optimise.types import CostWeights, LPResult, Node, VehicleSpec
+
+# Violations below this are floating-point noise, not lateness or shortfall.
+FEASIBILITY_TOL = 1e-6
 
 
 class Tier(IntEnum):
@@ -37,27 +42,29 @@ class Evaluator(Protocol):
 class EvaluationCache:
     """Memoises LP/MILP route evaluations.
 
-    Cache key = tuple(route_nodes).  Split's station insertion is deterministic,
-    so the route tuple uniquely identifies the charging schedule.
+    Cache key = (tier, route_nodes): T1 and T2 solve different charging models,
+    so one must never be answered with the other's result.
 
     Guard: assert vehicle.soc_init_frac is constant across the population
     before enabling the cache.  On the static problem it is; if M11's dynamic
     layer varies initial SoC between individuals sharing the same route, the
     cache would serve wrong schedules.
     """
-    _store: dict[tuple, LPResult] = field(default_factory=dict)
+    _store: dict[tuple[Tier, tuple[int, ...]], LPResult] = field(default_factory=dict)
     hits: int = 0
     misses: int = 0
 
-    def get(self, route_nodes: tuple[int, ...]) -> LPResult | None:
-        if route_nodes in self._store:
+    def get(self, tier: Tier, route_nodes: tuple[int, ...]) -> LPResult | None:
+        if (tier, route_nodes) in self._store:
             self.hits += 1
-            return self._store[route_nodes]
+            return self._store[tier, route_nodes]
         self.misses += 1
         return None
 
-    def put(self, route_nodes: tuple[int, ...], result: LPResult) -> None:
-        self._store[route_nodes] = result
+    def put(
+        self, tier: Tier, route_nodes: tuple[int, ...], result: LPResult,
+    ) -> None:
+        self._store[tier, route_nodes] = result
 
     @property
     def stats(self) -> dict:
@@ -84,6 +91,20 @@ class EvaluationResult:
     # nodes are executed by a given clock time (evrp.dynamic.rolling).
     arrival_s: list[float] = field(default_factory=list)
     departure_s: list[float] = field(default_factory=list)
+
+
+def planning_temperature_c(
+    instance: Instance, energy_model: EnergyModel | None,
+) -> float:
+    """Temperature charging decisions are made at: the hour of the day with
+    the highest cabin load. Charging for the current hour instead could leave
+    a vehicle short when the day warms up before its next stop."""
+    if instance.temperature_c is None or not isinstance(energy_model, PhysicsModel):
+        return 22.0
+    temps = np.asarray(instance.temperature_c, float)
+    return float(
+        temps[int(np.argmax(np.abs(temps - energy_model.params.comfort_temp_c)))]
+    )
 
 
 def energy_to_next_charge_stop(
@@ -114,12 +135,14 @@ def energy_to_next_charge_stop(
     downstream time window the myopic-but-insufficient formula would not
     have (the RQ1 A0-vs-A1 tradeoff already documents this exact effect).
     This function computes the minimum correct amount: enough to survive
-    until charging is possible again, no more.
+    until charging is possible again, no more. On terrain that is the highest
+    point of cumulative use on the way, not the total: a descent at the end
+    gives energy back only after the climb has been paid for.
     """
     dist = instance.distance_m
     dur = instance.duration_s
     elev = instance.elevation_m
-    total = 0.0
+    total = peak = 0.0
     for k in range(pos + 1, len(route_nodes)):
         prev, curr = route_nodes[k - 1], route_nodes[k]
         if instance.elevation_delta_m is not None:
@@ -132,10 +155,11 @@ def energy_to_next_charge_stop(
             Arc(prev, curr, float(dist[prev, curr]), float(dur[prev, curr]), arc_elev),
             payload_kg, temp_c,
         )
+        peak = max(peak, total)
         if curr == 0 or curr in stations:
             break
         payload_kg += instance.customers_by_id(curr).demand_kg
-    return total
+    return peak
 
 
 def evaluate_route(
@@ -183,11 +207,6 @@ def evaluate_route(
         f"unknown charge_policy: {charge_policy}"
     )
 
-    if energy_model is None:
-        return _evaluate_no_energy(
-            route_nodes, instance, vehicle, stations, start_time_s=start_time_s,
-        )
-
     if instance.elevation_m is None and isinstance(energy_model, PhysicsModel):
         raise ValueError(
             "PhysicsModel requires elevation data; instance has elevation_m=None. "
@@ -201,6 +220,7 @@ def evaluate_route(
     soc_min_kwh = vehicle.soc_min_frac * vehicle.capacity_kwh
     soc_max_kwh = vehicle.soc_max_frac * vehicle.capacity_kwh
     payload_kg = 0.0
+    plan_temp_c = planning_temperature_c(instance, energy_model)
 
     dist = instance.distance_m
     dur = instance.duration_s
@@ -264,7 +284,10 @@ def evaluate_route(
             temp_c = float(instance.temperature_c[hour_idx])
         else:
             temp_c = 22.0
-        energy = energy_model.arc_energy(arc, payload_kg, temp_c)
+        energy = (
+            energy_model.arc_energy(arc, payload_kg, temp_c)
+            if energy_model is not None else 0.0
+        )
 
         soc_kwh -= energy
         total_energy += energy
@@ -294,14 +317,18 @@ def evaluate_route(
             start = max(arrival, sta.tw_start_s)
             TW += max(0.0, start - sta.tw_end_s)
 
-            if charge_policy == "full":
+            if energy_model is None:
+                charge = 0.0
+            elif charge_policy == "full":
                 charge = soc_max_kwh - soc_kwh
             else:
                 needed = energy_to_next_charge_stop(
                     route_nodes, pos, instance, energy_model, payload_kg,
-                    stations, temp_c,
+                    stations, plan_temp_c,
                 )
-                charge = max(0.0, min(soc_max_kwh - soc_kwh, needed))
+                # Only the shortfall: charge already on board counts.
+                shortfall = needed - (soc_kwh - soc_min_kwh)
+                charge = max(0.0, min(soc_max_kwh - soc_kwh, shortfall))
 
             if charge > 0:
                 soc_kwh += charge
@@ -325,6 +352,13 @@ def evaluate_route(
 
         soc_arrival.append(soc_kwh)
         departures.append(depart)
+
+    if TW <= FEASIBILITY_TOL:
+        TW = 0.0
+    if soc_shortfall <= FEASIBILITY_TOL:
+        soc_shortfall = 0.0
+    if capacity_excess <= FEASIBILITY_TOL:
+        capacity_excess = 0.0
 
     cost = CostBreakdown(
         distance=total_distance,
@@ -352,130 +386,6 @@ def evaluate_route(
     )
 
 
-# ------------------------------------------------------------------ #
-# No-energy evaluator — for dimensionless benchmark instances
-# ------------------------------------------------------------------ #
-
-
-def _evaluate_no_energy(
-    route_nodes: list[int],
-    instance: Instance,
-    vehicle: Vehicle,
-    stations: dict[int, Station],
-    start_time_s: float | None = None,
-) -> EvaluationResult:
-    """Evaluate a route skipping all energy/SoC accounting.
-
-    Used for Solomon-style instances where distances are abstract units and
-    there is no physical energy model. Feasible iff payload and time
-    windows pass. Distance cost IS accumulated — it is the routing cost.
-    """
-    dist = instance.distance_m
-    dur = instance.duration_s
-
-    total_distance = 0.0
-    total_energy = 0.0  # zero — no energy model
-    D = start_time_s if start_time_s is not None else instance.depot.tw_start_s
-    TW = 0.0
-    E = instance.depot.tw_start_s
-    L = instance.depot.tw_end_s
-    M = 1e6
-
-    payload_kg = 0.0
-    soc_arrival: list[float] = []
-    charge_kwh: dict[int, float] = {}
-    n = len(route_nodes)
-    # Plain earliest-feasible schedule for EvaluationResult.arrival_s /
-    # departure_s, kept separate from the verifier-style D/E/L accounting
-    # above, which only yields the route total.
-    clock = D
-    arrivals: list[float] = []
-    departures: list[float] = []
-
-    for pos in range(n):
-        curr = route_nodes[pos]
-
-        if pos == 0:
-            soc_arrival.append(vehicle.soc_init_frac * vehicle.capacity_kwh)
-            arrivals.append(clock)
-            departures.append(clock)
-            continue
-
-        prev = route_nodes[pos - 1]
-        arc_dur = float(dur[prev, curr])
-        arc_dist = float(dist[prev, curr])
-
-        clock += arc_dur
-        arrivals.append(clock)
-        if curr in stations:
-            clock = max(clock, stations[curr].tw_start_s)
-        elif curr != 0:
-            customer_ = instance.customers_by_id(curr)
-            clock = max(clock, customer_.tw_start) + customer_.service_time_s
-        departures.append(clock)
-
-        total_distance += arc_dist
-
-        # Time window propagation (no energy transit)
-        delta = D - TW + arc_dur
-
-        if curr == 0:
-            arrival = delta
-            D = D + arc_dur
-            TW_late = max(0.0, arrival - instance.depot.tw_end_s)
-            TW += TW_late
-            soc_arrival.append(0.0)
-            continue
-
-        if curr in stations:
-            time_s = delta
-            deltaWT = max(0.0, stations[curr].tw_start_s - time_s - L)
-            deltaTW = max(0.0, E + delta - stations[curr].tw_end_s)
-            D = D + deltaWT + arc_dur
-            TW += deltaTW
-            E = max(stations[curr].tw_start_s - delta, E) - deltaWT
-            L = min(M, stations[curr].tw_end_s - delta, L) + deltaTW
-        else:
-            customer = instance.customers_by_id(curr)
-            deltaWT = max(0.0, customer.tw_start - delta - L)
-            deltaTW = max(0.0, E + delta - customer.tw_end)
-            D = D + customer.service_time_s + deltaWT + arc_dur
-            TW += deltaTW
-            E = max(customer.tw_start - delta, E) - deltaWT
-            L = min(M, customer.tw_end - delta, L) + deltaTW
-            payload_kg += customer.demand_kg
-            if payload_kg > vehicle.payload_max_kg:
-                pass  # handled below
-
-        soc_arrival.append(0.0)
-
-    capacity_excess = max(0.0, payload_kg - vehicle.payload_max_kg)
-
-    cost = CostBreakdown(
-        distance=total_distance,
-        energy=total_energy,
-        time=D,
-        penalty_tw=TW,
-        penalty_soc=0.0,
-        penalty_capacity=capacity_excess,
-    )
-    feasible = capacity_excess == 0.0 and TW == 0.0
-
-    return EvaluationResult(
-        cost=cost,
-        feasible=feasible,
-        soc_arrival=soc_arrival,
-        violations={
-            "capacity": capacity_excess,
-            "time_window": TW,
-            "soc": 0.0,
-        },
-        charge_kwh=charge_kwh,
-        arrival_s=arrivals,
-        departure_s=departures,
-    )
-
-
 def compute_routes_cost(
     routes: list[list[int]],
     instance: Instance,
@@ -490,6 +400,7 @@ def compute_routes_cost(
     charge_weights: CostWeights | None = None,
     start_time_s: float | None = None,
     start_soc_kwh: float | None = None,
+    objective: ObjectiveWeights | None = None,
 ) -> float:
     """Compute the full GA cost for a set of decoded routes.
 
@@ -529,7 +440,12 @@ def compute_routes_cost(
     start_time_s / start_soc_kwh: passed to evaluate_route for every route;
     used to cost one vehicle's remaining plan from its current position
     (evrp.dynamic.reoptimise).
+
+    objective: weights of the four cost terms, all 1 by default. Benchmark
+    runs set energy, time and battery to 0 so the solver minimises what the
+    literature reports: vehicles, then distance.
     """
+    objective = objective or ObjectiveWeights()
     total = c_vehicle * len(routes)
     for route in routes:
         result = evaluate_route(
@@ -537,8 +453,7 @@ def compute_routes_cost(
             charge_policy=charge_policy, charge_weights=charge_weights,
             start_time_s=start_time_s, start_soc_kwh=start_soc_kwh,
         )
-        cb = result.cost
-        total += cb.distance + cb.energy + cb.time + cb.battery
+        total += objective.apply(result.cost)
         total += omega_cap * result.violations["capacity"]
         total += omega_tw * result.violations["time_window"]
         total += omega_soc * result.violations["soc"]
@@ -590,19 +505,27 @@ def _build_arc_arrays(
     instance: Instance,
     energy_model: EnergyModel | None,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Build arc_energy and arc_time numpy arrays for a route."""
+    """Energy and time of each arc of a route, with the load on board at that
+    point and the temperature charging is planned for, as in evaluate_route."""
     n = len(route_nodes)
     arc_energy = np.zeros(n - 1)
     arc_time = np.zeros(n - 1)
-    for i in range(n - 1):
-        arc_time[i] = float(instance.duration_s[route_nodes[i], route_nodes[i + 1]])
+    temp_c = planning_temperature_c(instance, energy_model)
+    elev = instance.elevation_m
+    payload_kg = 0.0
+    for i, (a, b) in enumerate(pairwise(route_nodes)):
+        arc_time[i] = float(instance.duration_s[a, b])
+        if instance.elevation_delta_m is not None:
+            climb = float(instance.elevation_delta_m[a, b])
+        elif elev is not None:
+            climb = float(elev[b] - elev[a])
+        else:
+            climb = 0.0
         if energy_model is not None:
-            dist = float(instance.distance_m[route_nodes[i], route_nodes[i + 1]])
-            arc = Arc(
-                route_nodes[i], route_nodes[i + 1],
-                dist, arc_time[i], 0.0,
-            )
-            arc_energy[i] = energy_model.arc_energy(arc, 0.0, 22.0)
+            arc = Arc(a, b, float(instance.distance_m[a, b]), arc_time[i], climb)
+            arc_energy[i] = energy_model.arc_energy(arc, payload_kg, temp_c)
+        if 0 < b <= len(instance.customers):
+            payload_kg += instance.customers_by_id(b).demand_kg
     return arc_energy, arc_time
 
 
@@ -642,18 +565,8 @@ def compute_cost_from_lp(
         for i in range(len(route_nodes) - 1)
     )
     # energy = battery drain (same metric as T0's evaluate_route)
-    if energy_model is not None:
-        total_energy = sum(
-            energy_model.arc_energy(
-                Arc(route_nodes[i], route_nodes[i + 1],
-                    float(dist[route_nodes[i], route_nodes[i + 1]]),
-                    float(instance.duration_s[route_nodes[i], route_nodes[i + 1]]),
-                    0.0),
-                0.0, 22.0)
-            for i in range(len(route_nodes) - 1)
-        )
-    else:
-        total_energy = 0.0
+    arc_energy, _ = _build_arc_arrays(route_nodes, instance, energy_model)
+    total_energy = float(arc_energy.sum())
     time_elapsed = float(lp_result.service_start[-1] - instance.depot.tw_start_s)
     penalty_tw = float(lp_result.lateness.sum())
     penalty_soc = float(lp_result.soc_shortfall.sum())
@@ -696,32 +609,16 @@ def _evaluate_route_tier(
     nodes = _node_from_route(route_nodes, instance, stations)
     arc_energy, arc_time = _build_arc_arrays(route_nodes, instance, energy_model)
 
-    if tier == Tier.T1_LINEAR_LP:
-        if cache is not None:
-            cached = cache.get(tuple(route_nodes))
-            if cached is not None:
-                return _lp_to_evaluation(
-                    route_nodes, cached, instance, energy_model, stations,
-                    omega_cap, omega_tw, omega_soc)
-
-        lp_result = solve_charging_lp(nodes, arc_energy, arc_time, vspec)
-        if cache is not None:
-            cache.put(tuple(route_nodes), lp_result)
-        return _lp_to_evaluation(
-            route_nodes, lp_result, instance, energy_model, stations,
-            omega_cap, omega_tw, omega_soc)
-
-    if tier == Tier.T2_SOS2_MILP:
-        if cache is not None:
-            cached = cache.get(tuple(route_nodes))
-            if cached is not None:
-                return _lp_to_evaluation(
-                    route_nodes, cached, instance, energy_model, stations,
-                    omega_cap, omega_tw, omega_soc)
-
-        lp_result = solve_charging_pwl(nodes, arc_energy, arc_time, vspec)
-        if cache is not None:
-            cache.put(tuple(route_nodes), lp_result)
+    solvers = {
+        Tier.T1_LINEAR_LP: solve_charging_lp, Tier.T2_SOS2_MILP: solve_charging_pwl,
+    }
+    if tier in solvers:
+        key = tuple(route_nodes)
+        lp_result = cache.get(tier, key) if cache is not None else None
+        if lp_result is None:
+            lp_result = solvers[tier](nodes, arc_energy, arc_time, vspec)
+            if cache is not None:
+                cache.put(tier, key, lp_result)
         return _lp_to_evaluation(
             route_nodes, lp_result, instance, energy_model, stations,
             omega_cap, omega_tw, omega_soc)

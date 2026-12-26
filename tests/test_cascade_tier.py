@@ -8,6 +8,9 @@ see m7.md) is correct.
 
 from __future__ import annotations
 
+import dataclasses
+
+import numpy as np
 import pytest
 import yaml
 
@@ -16,9 +19,18 @@ from evrp.data.benchmark import parse_schneider
 from evrp.domain.entities import Vehicle
 from evrp.ga.chromosome import Chromosome
 from evrp.ga.engine import _evaluate_chromosome, _rng, run_ga
-from evrp.model.energy import AbstractUnitRateModel
-from evrp.optimise.evaluator import Tier
+from evrp.model.energy import AbstractUnitRateModel, PhysicsModel
+from evrp.optimise.evaluator import (
+    EvaluationCache,
+    Tier,
+    _build_arc_arrays,
+    _evaluate_route_tier,
+    evaluate_route,
+    planning_temperature_c,
+)
+from evrp.optimise.split import prins_split
 from evrp.paths import project_root
+from tests.test_kernel import _hilly_city
 
 C5_PATH = project_root() / "data/instances/benchmark/schneider/c101C5.txt"
 GA_CONFIG_PATH = project_root() / "configs/ga.yaml"
@@ -51,17 +63,16 @@ def _ga_config(**overrides):
 
 class TestCascadeDefaultUnchanged:
     def test_t0_default_matches_pre_cascade_baseline(self):
-        """cascade_tier defaults to 't0' and must be bit-identical to the
-        pre-cascade engine (no _evaluate_route_tier dispatch overhead, no
-        offspring-batching side effect, changing anything).
+        """cascade_tier defaults to 't0', whose result is pinned so that work
+        on the other tiers cannot change it unnoticed.
 
         Uses max_generations rather than budget_seconds to stop the GA --
         wall-clock budgets make the exact result machine/load-dependent
         (how many generations fit in 5s varies run to run), which isn't a
         usable regression signal. A fixed generation count is deterministic
-        regardless of machine speed. Baseline captured directly against the
-        pre-cascade engine.py via `git stash`, Solomon C101, seed 42,
-        max_generations=50 (budget_seconds set high enough to never bind).
+        regardless of machine speed. Solomon C101, seed 42, no local search.
+        Re-pinned 2026-12-26 for the exact Split and the overlapping
+        generations; the engine before that gave 23 vehicles, 37985.55.
         """
         from evrp.data.benchmark import parse_solomon
 
@@ -75,8 +86,8 @@ class TestCascadeDefaultUnchanged:
             inst, inst.vehicles[0], None, {}, cfg, seed=42
         )
         assert gens == 50
-        assert len(routes) == 23
-        assert cost == pytest.approx(37985.54578492379, rel=1e-6)
+        assert len(routes) == 19
+        assert cost == pytest.approx(35598.71117866112, rel=1e-6)
 
 
 class TestCascadeTiersRun:
@@ -134,3 +145,31 @@ class TestTierAgnosticFeasibility:
             tier=Tier.T1_LINEAR_LP,
         )
         assert t0_result.feasible == t1_result.feasible
+
+
+def test_t2_is_not_answered_from_t1s_cache():
+    """Regression: the cache was keyed by route alone, so the nonlinear
+    charging model never ran on a route T1 had already solved."""
+    inst, _, vehicle, stations = _c5_instance()
+    energy_model = AbstractUnitRateModel(rate=inst.metadata["energy_rate"])
+    routes, _ = prins_split([1, 2, 3, 4, 5], inst, energy_model, vehicle, stations)
+    route = next(r for r in routes if any(n in stations for n in r))
+    cache = EvaluationCache()
+    args = (route, inst, vehicle, energy_model, stations)
+    _evaluate_route_tier(*args, Tier.T1_LINEAR_LP, cache)
+    _evaluate_route_tier(*args, Tier.T2_SOS2_MILP, cache)
+    assert cache.hits == 0
+    _evaluate_route_tier(*args, Tier.T2_SOS2_MILP, cache)
+    assert cache.hits == 1
+
+
+def test_lp_tiers_see_the_load_and_the_climb():
+    """Regression: the LP used to assume an empty van on flat ground."""
+    inst, _ = _hilly_city()
+    model = PhysicsModel()
+    route = [0, 1, 2, 3, 0]
+    arc_energy, _ = _build_arc_arrays(route, inst, model)
+    hottest = planning_temperature_c(inst, model)
+    all_day = dataclasses.replace(inst, temperature_c=np.full(9, hottest))
+    same = evaluate_route(route, all_day, model, inst.vehicles[0], {})
+    assert arc_energy.sum() == pytest.approx(same.cost.energy)

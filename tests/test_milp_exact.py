@@ -227,32 +227,6 @@ class TestGaMatchesProvenOptimum:
     and on this instance it should be matched, not just approached.
     """
 
-    @pytest.mark.xfail(
-        reason=(
-            "The M7 gate (docs/07 sec 7.3, 'GA finds proven optimum on "
-            ">=90% of small instances') was originally measured at 90.0% "
-            "(9/10) under a wrong energy calibration that made charging "
-            "almost never happen (m7.md's Bug 1). Re-verified under the "
-            "corrected calibration (this fixture) plus three further real "
-            "milp_exact.py bugs found and fixed in the same investigation "
-            "(a Big-M sign error that let SoC propagate incorrectly, a "
-            "charging-cost objective term double-... actually (n-1)-counted "
-            "per station, and a missing elastic-slack feasibility check), "
-            "the GA now stagnates at 63.3% above the proven optimum on "
-            "this exact instance, identically across 4 seeds and both a "
-            "15s and a 60s budget (2200+ generations) -- confirmed "
-            "genuine stagnation, not a budget shortfall. The re-verified "
-            "gate is currently well below 90% on the broader 10-instance "
-            "check (scripts/verify_m7_gate.py). This is a real, "
-            "substantial, NOT-yet-understood GA capability gap under the "
-            "now energy-realistic regime -- see m7.md's sixteenth "
-            "finding. Marked xfail rather than silently deleted so the "
-            "gate's current failure stays visible and isn't mistaken for "
-            "a pass; un-xfail once the GA's station-aware search is "
-            "improved enough to close this gap."
-        ),
-        strict=True,
-    )
     def test_ga_matches_milp_optimum_on_c5(self):
         import yaml
 

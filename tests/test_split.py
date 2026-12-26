@@ -35,26 +35,30 @@ def test_relaxed_mode_is_fast_and_actually_admits_a_tw_violation():
     """
     import time
 
-    from evrp.optimise.station_insertion import build_corridor_table
-
     inst = parse_schneider(
         project_root() / "data/instances/benchmark/schneider/r205_21.txt"
     )
     energy_model = AbstractUnitRateModel(rate=inst.metadata["energy_rate"])
     vehicle = inst.vehicles[0]
     stations = {s.id: s for s in inst.stations}
-    corridor = build_corridor_table(inst)
     genes = list(range(1, len(inst.customers) + 1))
+    # Compile outside the timed call.
+    strict, _ = prins_split(genes, inst, energy_model, vehicle, stations)
 
     t0 = time.perf_counter()
     partition, cost = prins_split(
         genes, inst, energy_model, vehicle, stations,
-        use_station_insertion=True, corridor=corridor,
         relaxed=True, omega_tw=1.0,
     )
     elapsed = time.perf_counter() - t0
 
-    assert partition, "relaxed mode must still find a feasible partition"
+    assert partition, "relaxed mode must still find a partition"
+    assert len(partition) < len(strict)
+    assert any(
+        evaluate_route(r, inst, energy_model, vehicle, stations)
+        .violations["time_window"] > 0
+        for r in partition
+    )
     # Generous bound: was 4.79s for this exact call before the fix;
     # should now be a small multiple of strict mode's ~0.006s, not
     # hundreds of times slower.

@@ -1,393 +1,390 @@
-"""Local search operators: relocate, swap, 2-opt, 2-opt*.
-First-improvement, granular-neighbourhood restricted.
-Scoring: distance delta + c_vehicle * route-count delta, so moves that
-consolidate routes (vehicle reduction) are preferred over pure distance savings.
+"""Local search: relocate, swap, 2-opt and 2-opt* (docs/04 sec 4.4).
+
+Routes are sequences of customers. A move is judged by the full cost of the
+one or two routes it changes, stations and charging included, from the same
+compiled evaluator Split uses (`evrp.optimise.kernel`), so every accepted move
+is feasible and really is cheaper. The table's station-relocate and
+station-swap moves need no operators of their own: stations are re-placed
+optimally (within the kernel's beam) whenever a route is costed.
+
+Two filters keep that affordable. First, a move's straight-line distance and
+station-free schedule are lower bounds on its cost, and most moves fail there.
+Second, station plans are memoised by customer sequence for the whole run.
+
+Moves are first-improvement and granular: customer u is only ever placed next
+to one of its nearest neighbours v.
 """
 
 from __future__ import annotations
 
-import copy
+from dataclasses import dataclass, field
 
-from evrp.optimise.evaluator import compute_routes_cost
+import numpy as np
+from numba import njit
 
+from evrp.optimise.kernel import (
+    EPS,
+    INF,
+    Problem,
+    Work,
+    make_work,
+    pack,
+    sequence_cost,
+)
 
-def _candidate_ids(routes: list[list[int]]) -> set[int]:
-    ids: set[int] = set()
-    for r in routes:
-        for node in r:
-            if node != 0:
-                ids.add(node)
-    return ids
-
-
-def _node_to_route_pos(routes: list[list[int]]) -> dict[int, tuple[int, int]]:
-    mapping: dict[int, tuple[int, int]] = {}
-    for ri, r in enumerate(routes):
-        for pi, node in enumerate(r):
-            if node != 0:
-                mapping[node] = (ri, pi)
-    return mapping
+MIN_GAIN = 1e-6  # guards against cycling on rounding
+MAX_SEGMENT = 3  # customers moved together, as in Or-opt
+MEMO_BITS = 18
 
 
-def _route_distance(routes: list[list[int]], dist_m) -> float:
+@dataclass
+class SearchSpace:
+    """Per-run state: problem arrays, neighbour lists, scratch and memo."""
+
+    problem: Problem
+    neighbours: np.ndarray  # [customer id, rank] -> customer id, -1 padded
+    work: Work = None
+    memo_key: np.ndarray = field(
+        default_factory=lambda: np.zeros(1 << MEMO_BITS, np.uint64))
+    memo_cost: np.ndarray = field(default_factory=lambda: np.zeros(1 << MEMO_BITS))
+
+    def __post_init__(self) -> None:
+        if self.work is None:
+            self.work = make_work(self.problem.n_customers)
+
+
+def neighbour_array(nn_lists: dict[int, list[int]], n_customers: int) -> np.ndarray:
+    width = max((len(v) for v in nn_lists.values()), default=0)
+    out = np.full((n_customers + 1, max(width, 1)), -1, np.int64)
+    for c, nbrs in nn_lists.items():
+        out[c, : len(nbrs)] = nbrs
+    return out
+
+
+@njit(cache=True)
+def _station_free(p, seq, m):
+    """(lower bound on the route's cost, exact cost if no charge is needed).
+    Both INF when load or time windows already rule the sequence out."""
+    if m == 0:
+        return 0.0, 0.0
+    load = dist = used = peak = 0.0
+    depart = p.tw_start[0]
+    prev = 0
+    for t in range(m + 1):
+        c = seq[t] if t < m else 0
+        e = p.a_kwh[prev, c] + p.b_kwh[prev, c] * load
+        if e < 0.0:
+            e = -min(-e * p.regen_factor, p.regen_cap_kwh[prev, c])
+        used += e + p.aux_kwh[prev, c]
+        peak = max(peak, used)
+        dist += p.dist[prev, c]
+        start = max(depart + p.dur[prev, c], p.tw_start[c])
+        load += p.demand[c]
+        if start > p.tw_end[c] + EPS or load > p.payload_max + EPS:
+            return INF, INF
+        depart = start + p.service[c]
+        prev = c
+    bound = p.c_vehicle + p.w_distance * dist + p.w_time * start
+    if peak <= p.soc_start + EPS:
+        exact = bound + p.w_energy * used
+        return exact, exact
+    kwh = p.energy_floor * used
+    bound += p.w_energy * kwh
+    bound += p.w_battery * p.min_price * max(0.0, kwh - p.soc_start)
+    return bound, INF
+
+
+@njit(cache=True)
+def _cost(p, w, key, val, seq, m, ub):
+    """Route cost, or INF if it is at least `ub`. Memoised, direct-mapped on
+    a 64-bit hash; a search cut off at ub is stored as -ub."""
+    h = np.uint64(1469598103934665603)
+    for t in range(m):
+        h = (h ^ np.uint64(seq[t])) * np.uint64(1099511628211)
+        h ^= h >> np.uint64(29)
+    slot = h & np.uint64(len(key) - 1)
+    v = val[slot]
+    if key[slot] != h or (v < 0.0 and -v < ub):
+        v = sequence_cost(p, w, seq, m, False, 0.0, ub)
+        if v == INF and ub < INF:
+            v = -ub
+        key[slot], val[slot] = h, v
+    return v if 0.0 <= v < ub else INF
+
+
+@njit(cache=True)
+def _new_cost(p, w, key, val, a, ma, b, mb, old):
+    """Cost of the two changed routes if below `old`, else INF. Also returns
+    whether an exact evaluation was needed (what max_evals counts)."""
+    lb_a, ex_a = _station_free(p, a, ma)
+    if lb_a >= old:
+        return INF, INF, 0
+    lb_b, ex_b = _station_free(p, b, mb)
+    if lb_a + lb_b >= old:
+        return INF, INF, 0
+    n = 0
+    if ex_a == INF:
+        ex_a = _cost(p, w, key, val, a, ma, old - lb_b)
+        n = 1
+        if ex_a == INF:
+            return INF, INF, n
+    if ex_b == INF:
+        ex_b = _cost(p, w, key, val, b, mb, old - ex_a)
+        n = 1
+    if ex_a + ex_b >= old:
+        return INF, INF, n
+    return ex_a, ex_b, n
+
+
+@njit(cache=True)
+def _splice(out, src, m, i, k, ins, k_ins):
+    """out = src[:m] with src[i:i+k] replaced by ins[:k_ins]; new length."""
+    n = 0
+    for t in range(i):
+        out[n] = src[t]
+        n += 1
+    for t in range(k_ins):
+        out[n] = ins[t]
+        n += 1
+    for t in range(i + k, m):
+        out[n] = src[t]
+        n += 1
+    return n
+
+
+@njit(cache=True)
+def _build_move(kind, k1, k2, ru, mu, i, rv, mv, j, same, a, b):
+    """Write the changed routes for one move of u = ru[i] towards v = rv[j].
+    Returns (len a, len b), or (-1, -1) if the move does not apply.
+
+    kind 0/1: relocate k1 customers starting/ending at u to after/before v
+    kind 2:   swap k1 customers starting at u with k2 starting at v
+    kind 3/4: join u -> v / v -> u (2-opt* between routes, 2-opt within one)
+    """
+    none = (-1, -1)
+    if kind <= 1:
+        lo = i if kind == 0 else i - k1 + 1
+        if lo < 0 or lo + k1 > mu:
+            return none
+        at = j + 1 if kind == 0 else j
+        if not same:
+            return (
+                _splice(a, ru, mu, lo, k1, ru, 0),
+                _splice(b, rv, mv, at, 0, ru[lo:], k1),
+            )
+        if lo <= at <= lo + k1:
+            return none
+        n = _splice(b, ru, mu, lo, k1, ru, 0)
+        return _splice(a, b, n, at if at < lo else at - k1, 0, ru[lo:], k1), 0
+    if kind == 2:
+        if i + k1 > mu or j + k2 > mv:
+            return none
+        if not same:
+            return (
+                _splice(a, ru, mu, i, k1, rv[j:], k2),
+                _splice(b, rv, mv, j, k2, ru[i:], k1),
+            )
+        if i + k1 > j:  # overlapping, or the mirror image of another pair
+            return none
+        n = _splice(b, ru, mu, j, k2, ru[i:], k1)
+        return _splice(a, b, n, i, k1, ru[j:], k2), 0
+    if not same:
+        if kind == 3:  # u -> v: head of ru with tail of rv
+            return (
+                _splice(a, ru, mu, i + 1, mu - i - 1, rv[j:], mv - j),
+                _splice(b, rv, mv, j, mv - j, ru[i + 1:], mu - i - 1),
+            )
+        return (  # v -> u: head of rv with tail of ru
+            _splice(a, rv, mv, j + 1, mv - j - 1, ru[i:], mu - i),
+            _splice(b, ru, mu, i, mu - i, rv[j + 1:], mv - j - 1),
+        )
+    lo, hi = (i + 1, j) if kind == 3 else (i, j - 1)
+    if hi <= lo:
+        return none
+    for t in range(mu):
+        a[t] = ru[lo + hi - t] if lo <= t <= hi else ru[t]
+    return mu, 0
+
+
+@njit(cache=True)
+def _distance_change(p, kind, k1, k2, ru, mu, i, rv, mv, j, same):
+    """Station-free distance after minus before for the move `_build_move`
+    would write, in constant time; -INF where that shortcut does not hold."""
+    d = p.dist
+    u, v = ru[i], rv[j]
+    pu = ru[i - 1] if i > 0 else 0
+    nu = ru[i + 1] if i + 1 < mu else 0
+    pv = rv[j - 1] if j > 0 else 0
+    nv = rv[j + 1] if j + 1 < mv else 0
+    if kind <= 1:
+        lo = i if kind == 0 else i - k1 + 1
+        hi = lo + k1 - 1
+        if lo < 0 or hi >= mu:
+            return INF
+        before = ru[lo - 1] if lo > 0 else 0
+        after = ru[hi + 1] if hi + 1 < mu else 0
+        left, right = (v, nv) if kind == 0 else (pv, v)
+        return (
+            d[before, after] - d[before, ru[lo]] - d[ru[hi], after]
+            + d[left, ru[lo]] + d[ru[hi], right] - d[left, right]
+        )
+    if kind == 2:
+        if i + k1 > mu or j + k2 > mv:
+            return INF
+        if same and i + k1 >= j:
+            return -INF
+        ul, vl = ru[i + k1 - 1], rv[j + k2 - 1]
+        au = ru[i + k1] if i + k1 < mu else 0
+        av = rv[j + k2] if j + k2 < mv else 0
+        return (
+            d[pu, v] + d[vl, au] - d[pu, u] - d[ul, au]
+            + d[pv, u] + d[ul, av] - d[pv, v] - d[vl, av]
+        )
+    if not same:
+        if kind == 3:
+            return d[u, v] + d[pv, nu] - d[u, nu] - d[pv, v]
+        return d[v, u] + d[pu, nv] - d[v, nv] - d[pu, u]
+    if not p.symmetric:
+        return -INF
+    if kind == 3:
+        return d[u, v] + d[nu, nv] - d[u, nu] - d[v, nv]
+    return d[pu, pv] + d[u, v] - d[pu, u] - d[pv, v]
+
+
+@njit(cache=True)
+def _distance(p, seq, m):
+    total, prev = 0.0, 0
+    for t in range(m):
+        total += p.dist[prev, seq[t]]
+        prev = seq[t]
+    return total + p.dist[prev, 0]
+
+
+@njit(cache=True)
+def _improve(p, w, key, val, routes, length, cost, nbrs, order, max_evals):
+    """Run all moves to a local optimum, in place. Returns exact evaluations."""
+    n_r = len(length)
+    where = np.full((p.n_customers + 1, 2), -1, np.int64)
+    for r in range(n_r):
+        for t in range(length[r]):
+            where[routes[r, t]] = (r, t)
+    a = np.zeros(routes.shape[1] + MAX_SEGMENT, np.int64)
+    b = np.zeros_like(a)
+    direct = np.array([_distance(p, routes[r], length[r]) for r in range(n_r)])
+    changed = np.ones(n_r, np.int64)  # step at which the route last changed
+    tested = np.zeros(p.n_customers + 1, np.int64)
+    step = 1
+    evals = 0
+    improved = True
+    while improved:
+        improved = False
+        for u in order:
+            last = tested[u]
+            tested[u] = step
+            for v in nbrs[u]:
+                if v < 0:
+                    break
+                ru, i = where[u]
+                rv, j = where[v]
+                if ru < 0 or rv < 0 or max(changed[ru], changed[rv]) <= last:
+                    continue
+                same = ru == rv
+                old = cost[ru] + (0.0 if same else cost[rv]) - MIN_GAIN
+                # Distance a move must save, stations aside, to be worth building.
+                spare = old - p.per_distance * (
+                    direct[ru] + (0.0 if same else direct[rv]))
+                done = False
+                for kind in range(5):
+                    for k1 in range(1, MAX_SEGMENT + 1 if kind <= 1 else
+                                    3 if kind == 2 else 2):
+                        for k2 in range(1, 3 if kind == 2 else 2):
+                            fixed = p.c_vehicle * (
+                                1 if same or (length[ru] <= k1 and kind <= 1)
+                                or kind >= 3 else 2)
+                            if fixed + p.per_distance * _distance_change(
+                                p, kind, k1, k2, routes[ru], length[ru], i,
+                                routes[rv], length[rv], j, same,
+                            ) >= spare:
+                                continue
+                            ma, mb = _build_move(
+                                kind, k1, k2, routes[ru], length[ru], i,
+                                routes[rv], length[rv], j, same, a, b)
+                            if ma < 0:
+                                continue
+                            ca, cb, n = _new_cost(
+                                p, w, key, val, a, ma, b, mb, old)
+                            evals += n
+                            if ca == INF:
+                                continue
+                            step += 1
+                            for r, m, src, c in (
+                                (ru, ma, a, ca), (rv, mb, b, cb),
+                            ):
+                                if same and r == rv and src is b:
+                                    continue
+                                routes[r, :m] = src[:m]
+                                length[r], cost[r], changed[r] = m, c, step
+                                direct[r] = _distance(p, src, m)
+                                for t in range(m):
+                                    where[src[t]] = (r, t)
+                            done = improved = True
+                            break
+                        if done:
+                            break
+                    if done:
+                        break
+                if evals >= max_evals:
+                    return evals
+    return evals
+
+
+@njit(cache=True)
+def route_costs(p, w, key, val, routes, length):
+    cost = np.zeros(len(length))
+    for r in range(len(length)):
+        if length[r]:
+            cost[r] = _cost(p, w, key, val, routes[r], length[r], INF)
+    return cost
+
+
+@njit(cache=True)
+def _search(p, w, key, val, routes, length, neighbours, order, max_evals):
+    cost = route_costs(p, w, key, val, routes, length)
+    _improve(
+        p, w, key, val, routes, length, cost, neighbours, order, max_evals)
+    # Costs found under a bound can sit slightly above the full (beam) search
+    # that `routes_for` runs, so the total is taken from the full search.
     total = 0.0
-    for r in routes:
-        for k in range(len(r) - 1):
-            total += float(dist_m[r[k], r[k + 1]])
+    for r in range(len(length)):
+        total += sequence_cost(p, w, routes[r], length[r])
     return total
 
 
-def _route_feasible(r: list[int], instance, vehicle) -> bool:
-    """Check payload + time-window feasibility using the earliest-feasible
-    schedule: wait at each node until its window opens if arriving early,
-    nothing more. Returns False on first violation — no CostBreakdown needed.
-
-    Matches evaluator.py's evaluate_route and split.py's prins_split, which
-    use the same fix for the same reason (see evaluator.py's comment): a
-    prior D/E/L forward-time-slack accumulator under-counted mandatory
-    waiting once an earlier node's window had already forced a wait.
-
-    Stations may appear in `r` now that prins_split's backtracking actually
-    returns the routes it costed (a separate, previously-hidden bug fixed
-    the same session -- see m7.md). This treats a station stop as a
-    zero-duration, zero-demand passthrough with its own time window: an
-    approximation for this *quick* move-feasibility gate, not the
-    authoritative cost -- local_search's final cost still goes through
-    compute_routes_cost -> evaluate_route, which correctly accounts for
-    real charging dwell time.
-    """
-    load = 0.0
-    depart = instance.depot.tw_start_s
-    dur = instance.duration_s
-    depot_end = instance.depot.tw_end_s
-    station_map = {s.id: s for s in instance.stations} if instance.stations else {}
-
-    for pos in range(1, len(r)):
-        curr = r[pos]
-        prev = r[pos - 1]
-        arc_dur = float(dur[prev, curr])
-        arrival = depart + arc_dur
-
-        if curr == 0:
-            if arrival > depot_end:
-                return False
-            continue
-
-        if curr in station_map:
-            sta = station_map[curr]
-            tw_start = getattr(sta, "tw_start_s", 0.0)
-            tw_end = getattr(sta, "tw_end_s", float("inf"))
-            start = max(arrival, tw_start)
-            if start > tw_end:
-                return False
-            depart = start
-            continue
-
-        c = instance.customers_by_id(curr)
-        start = max(arrival, c.tw_start)
-        if start > c.tw_end:
-            return False
-        depart = start + c.service_time_s
-
-        load += c.demand_kg
-        if load > vehicle.payload_max_kg:
-            return False
-
-    return True
-
-
-def _quick_feasible(
-    routes: list[list[int]], instance, vehicle, check_ris: set[int],
-) -> bool:
-    for ri in check_ris:
-        r = routes[ri]
-        if len(r) <= 2:
-            continue
-        if not _route_feasible(r, instance, vehicle):
-            return False
-    return True
-
-
-def _relocate_delta(dist_m, routes, src_ri, src_pi, dst_ri, dst_pi):
-    """Returns (delta_dist, delta_route_count)."""
-    src = routes[src_ri]
-    dst = routes[dst_ri]
-    cid = src[src_pi]
-    prev_src = src[src_pi - 1]
-    next_src = src[src_pi + 1]
-    delta_dist = (dist_m[prev_src, cid] + dist_m[cid, next_src]
-                  - dist_m[prev_src, next_src])
-    prev_dst = dst[dst_pi - 1] if dst_pi > 0 else dst[0]
-    next_dst = dst[dst_pi + 1] if dst_pi + 1 < len(dst) else dst[-1]
-    delta_dist += (dist_m[prev_dst, cid] + dist_m[cid, next_dst]
-                   - dist_m[prev_dst, next_dst])
-    n_before = len(routes)
-    n_after = n_before - 1 if len(routes[src_ri]) == 3 else n_before
-    return float(delta_dist), n_after - n_before
-
-
-def _swap_delta(dist_m, routes, a_ri, a_pi, b_ri, b_pi):
-    """Returns (delta_dist, 0)."""
-    ra = routes[a_ri]
-    rb = routes[b_ri]
-    ca, cb = ra[a_pi], rb[b_pi]
-    prev_a, next_a = ra[a_pi - 1], ra[a_pi + 1]
-    prev_b, next_b = rb[b_pi - 1], rb[b_pi + 1]
-    delta = (
-        dist_m[prev_a, cb] + dist_m[cb, next_a]
-        - dist_m[prev_a, ca] - dist_m[ca, next_a]
-        + dist_m[prev_b, ca] + dist_m[ca, next_b]
-        - dist_m[prev_b, cb] - dist_m[cb, next_b]
-    )
-    return float(delta), 0
-
-
-def _two_opt_delta(dist_m, route, i, j):
-    """Returns (delta_dist, 0)."""
-    a, b = route[i], route[i + 1]
-    c, d = route[j], route[j + 1]
-    removed = dist_m[a, b] + dist_m[c, d]
-    added = dist_m[a, c] + dist_m[b, d]
-    return float(added - removed), 0
-
-
-def _two_opt_star_delta(dist_m, routes, ra, rb, cut_a, cut_b):
-    """Returns (delta_dist, delta_route_count)."""
-    ta = routes[ra][1:-1]
-    tb = routes[rb][1:-1]
-    a = ta[cut_a - 1]
-    b = ta[cut_a] if cut_a < len(ta) else routes[ra][-2]
-    c = tb[cut_b - 1]
-    d = tb[cut_b] if cut_b < len(tb) else routes[rb][-2]
-    removed = dist_m[a, b] + dist_m[c, d]
-    added = dist_m[a, c] + dist_m[b, d]
-    delta_dist = float(added - removed)
-    new_a_len = len(ta[:cut_a]) + len(tb[cut_b:]) + 2
-    new_b_len = len(tb[:cut_b]) + len(ta[cut_a:]) + 2
-    delta_routes = (1 if new_a_len <= 2 else 0) + (1 if new_b_len <= 2 else 0) - 0
-    return delta_dist, delta_routes
-
-
-def _improving(delta_dist, delta_routes, c_vehicle):
-    """A move is improving if it reduces the full GA objective."""
-    return (delta_dist + c_vehicle * delta_routes) < 0
-
-
-def relocate(
-    routes, nn_lists, instance, vehicle, energy_model, stations,
-    c_vehicle, max_evals,
-):
-    dist_m = instance.distance_m
-    pos_map = _node_to_route_pos(routes)
-    evals = 0
-
-    for cid in _candidate_ids(routes):
-        src_ri, src_pi = pos_map.get(cid, (-1, -1))
-        if src_ri < 0 or len(routes[src_ri]) <= 2:
-            continue
-        for nbr in nn_lists.get(cid, []):
-            if nbr not in pos_map or evals >= max_evals:
-                continue
-            dst_ri, dst_pi = pos_map[nbr]
-            if src_ri == dst_ri:
-                for new_pi in range(1, len(routes[dst_ri]) - 1):
-                    if new_pi == src_pi or new_pi == src_pi - 1:
-                        continue
-                    if evals >= max_evals:
-                        return None
-                    delta_dist, delta_routes = _relocate_delta(
-                        dist_m, routes, src_ri, src_pi, dst_ri, new_pi)
-                    if not _improving(delta_dist, delta_routes, c_vehicle):
-                        continue
-                    evals += 1
-                    trial = copy.deepcopy(routes)
-                    trial[src_ri].pop(src_pi)
-                    adjusted = new_pi if new_pi < src_pi else new_pi - 1
-                    trial[dst_ri].insert(adjusted, cid)
-                    affected = {src_ri, dst_ri}
-                    if not _quick_feasible(trial, instance, vehicle, affected):
-                        continue
-                    if len(trial[src_ri]) <= 2:
-                        trial = [r for r in trial if len(r) > 2]
-                    return trial
-                continue
-            if evals >= max_evals:
-                return None
-            delta_dist, delta_routes = _relocate_delta(
-                dist_m, routes, src_ri, src_pi, dst_ri, dst_pi)
-            if not _improving(delta_dist, delta_routes, c_vehicle):
-                continue
-            evals += 1
-            trial = copy.deepcopy(routes)
-            trial[src_ri].pop(src_pi)
-            insert_pos = (dst_pi if dst_pi <= len(trial[dst_ri]) - 1
-                          else len(trial[dst_ri]) - 1)
-            trial[dst_ri].insert(insert_pos, cid)
-            affected = {src_ri, dst_ri}
-            if not _quick_feasible(trial, instance, vehicle, affected):
-                continue
-            if len(trial[src_ri]) <= 2:
-                trial = [r for r in trial if len(r) > 2]
-            return trial
-    return None
-
-
-def swap(
-    routes, nn_lists, instance, vehicle, energy_model, stations,
-    c_vehicle, max_evals,
-):
-    dist_m = instance.distance_m
-    pos_map = _node_to_route_pos(routes)
-    evals = 0
-
-    for cid in _candidate_ids(routes):
-        for nbr in nn_lists.get(cid, []):
-            if nbr not in pos_map or evals >= max_evals:
-                continue
-            src_ri, src_pi = pos_map[cid]
-            dst_ri, dst_pi = pos_map[nbr]
-            if src_ri == dst_ri:
-                continue
-            delta_dist, _ = _swap_delta(
-                dist_m, routes, src_ri, src_pi, dst_ri, dst_pi)
-            if delta_dist >= 0:
-                continue
-            evals += 1
-            trial = copy.deepcopy(routes)
-            a, b = trial[src_ri][src_pi], trial[dst_ri][dst_pi]
-            trial[src_ri][src_pi] = b
-            trial[dst_ri][dst_pi] = a
-            if _quick_feasible(trial, instance, vehicle, {src_ri, dst_ri}):
-                return trial
-    return None
-
-
-def two_opt(
-    routes, nn_lists, instance, vehicle, energy_model, stations,
-    c_vehicle, max_evals,
-):
-    dist_m = instance.distance_m
-    evals = 0
-
-    for ri, r in enumerate(routes):
-        if len(r) <= 4:
-            continue
-        for i in range(len(r) - 3):
-            for j in range(i + 2, len(r) - 1):
-                if evals >= max_evals:
-                    return None
-                delta_dist, _ = _two_opt_delta(dist_m, r, i, j)
-                if delta_dist >= 0:
-                    continue
-                evals += 1
-                trial_r = list(r)
-                trial_r[i + 1 : j + 1] = reversed(trial_r[i + 1 : j + 1])
-                trial = list(routes)
-                trial[ri] = trial_r
-                if _quick_feasible(trial, instance, vehicle, {ri}):
-                    return trial
-    return None
-
-
-def two_opt_star(
-    routes, nn_lists, instance, vehicle, energy_model, stations,
-    c_vehicle, max_evals,
-):
-    dist_m = instance.distance_m
-    if len(routes) < 2:
-        return None
-    evals = 0
-
-    for ri_a in range(len(routes)):
-        for ri_b in range(ri_a + 1, len(routes)):
-            ta = routes[ri_a][1:-1]
-            tb = routes[ri_b][1:-1]
-            for cut_a in range(1, len(ta)):
-                for cut_b in range(1, len(tb)):
-                    if evals >= max_evals:
-                        return None
-                    delta_dist, delta_routes = _two_opt_star_delta(
-                        dist_m, routes, ri_a, ri_b, cut_a, cut_b)
-                    if not _improving(delta_dist, delta_routes, c_vehicle):
-                        continue
-                    evals += 1
-                    new_a = [0] + ta[:cut_a] + tb[cut_b:] + [0]
-                    new_b = [0] + tb[:cut_b] + ta[cut_a:] + [0]
-                    trial = list(routes)
-                    trial[ri_a] = new_a
-                    trial[ri_b] = new_b
-                    affected = {ri_a, ri_b}
-                    if not _quick_feasible(trial, instance, vehicle, affected):
-                        continue
-                    trial = [r for r in trial if len(r) > 2]
-                    return trial
-    return None
-
-
-_OPERATORS = [
-    ("relocate", relocate),
-    ("swap", swap),
-    ("2-opt", two_opt),
-    ("2-opt*", two_opt_star),
-]
-
-
 def local_search(
-    chrom,
-    routes_in,
-    instance,
-    vehicle,
-    energy_model,
-    stations,
-    nn_lists,
-    c_vehicle: float = 1000.0,
-    max_evals: int = 200,
-    omega_cap: float = 0.0,
-    omega_tw: float = 0.0,
-    omega_soc: float = 0.0,
-):
-    """First-improvement LS on already-decoded routes.
+    routes_in: list[list[int]],
+    space: SearchSpace,
+    rng: np.random.Generator,
+    max_evals: int = 20_000,
+) -> tuple[list[list[int]], float]:
+    """Improve feasible routes. Stations in the input are ignored: they are
+    re-placed by the evaluator. Returns (customer sequences, total cost); use
+    `kernel.route_for` to get a sequence's stations back.
 
-    Returns (improved_routes, ls_cost, ls_time_s).
-    Scoring: full GA objective (distance + c_vehicle * route_delta).
+    max_evals caps exact route evaluations, not accepted moves.
     """
-    import time
-    t0 = time.perf_counter()
-    routes = routes_in
-    total_evals = 0
-    budget_per_op = max_evals // len(_OPERATORS) if _OPERATORS else max_evals
-
-    while total_evals < max_evals:
-        improved = False
-        for name, op_fn in _OPERATORS:
-            remaining = max_evals - total_evals
-            op_budget = min(budget_per_op, remaining)
-            if op_budget <= 0:
-                break
-            result = op_fn(
-                routes, nn_lists, instance, vehicle, energy_model, stations,
-                c_vehicle, op_budget)
-            if result is not None:
-                routes = result
-                improved = True
-                total_evals += op_budget
-                break
-        if not improved:
-            break
-
-    ls_time = time.perf_counter() - t0
-    ls_cost = compute_routes_cost(
-        routes,
-        instance,
-        {s.id: s for s in instance.stations},
-        energy_model,
-        vehicle,
-        c_vehicle=c_vehicle,
-        omega_cap=omega_cap,
-        omega_tw=omega_tw,
-        omega_soc=omega_soc,
+    p = space.problem
+    seqs = [[c for c in r if 0 < c <= p.n_customers] for r in routes_in]
+    seqs = [s for s in seqs if s]
+    if not seqs:
+        return [], 0.0
+    routes, length = pack(seqs)
+    order = rng.permutation(np.concatenate([np.array(s, np.int64) for s in seqs]))
+    total = _search(
+        p, space.work, space.memo_key, space.memo_cost, routes, length,
+        space.neighbours, order, max_evals,
     )
-    return routes, ls_cost, ls_time
+    kept = [r for r in range(len(seqs)) if length[r]]
+    return [routes[r, : length[r]].tolist() for r in kept], float(total)
 
 
-__all__ = ["local_search"]
+__all__ = ["SearchSpace", "local_search", "neighbour_array"]

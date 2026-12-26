@@ -22,11 +22,15 @@ class CostBreakdown:
     penalty_tw: float = 0.0
     penalty_soc: float = 0.0
     penalty_capacity: float = 0.0
+    penalty_unserved: float = 0.0  # customers a fleet cap leaves out
     stability: float = 0.0
 
     @property
     def penalty(self) -> float:
-        return self.penalty_tw + self.penalty_soc + self.penalty_capacity
+        return (
+            self.penalty_tw + self.penalty_soc + self.penalty_capacity
+            + self.penalty_unserved
+        )
 
     @property
     def total(self) -> float:

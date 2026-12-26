@@ -14,29 +14,20 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from evrp.config import GAConfig
-from evrp.domain.entities import Instance, Station, Vehicle
+from evrp.config import GAConfig, ObjectiveWeights
 from evrp.ga.chromosome import Chromosome
-from evrp.model.energy import EnergyModel
 from evrp.optimise.evaluator import EvaluationResult
 
 
 @dataclass
 class Individual:
-    """Evaluated chromosome with cached routes and cost."""
+    """Evaluated chromosome with its decoded routes."""
     chromosome: Chromosome
     evaluation: EvaluationResult | tuple[EvaluationResult, int]
     n_vehicles: int = 0
     config: GAConfig | None = None
-    # Context needed for the shared cost function (set when routes are cached)
-    instance: Instance | None = None
-    vehicle: Vehicle | None = None
-    energy_model: EnergyModel | None = None
-    station_map: dict[int, Station] | None = None
-    cached_routes: list[list[int]] | None = None
-    cached_routes_cost: float | None = None
-    # Broken-pairs distance metrics (computed per-generation, stored here)
-    bpd_avg: float | None = None
+    routes: list[list[int]] | None = None
+    # Biased-fitness terms, recomputed once per generation
     rank_cost: int | None = None
     rank_diversity: int | None = None
     biased_fitness: float | None = None
@@ -53,18 +44,12 @@ class Individual:
 
     @property
     def cost(self) -> float:
-        if self.cached_routes is not None and self.cached_routes_cost is not None:
-            return self.cached_routes_cost
-        # Shared formula — same as compute_routes_cost but uses cached
-        # evaluation result.  Identical terms, identical ranking.
+        """Same formula as compute_routes_cost, from the stored evaluation."""
         cb = self.evaluation.cost
         c = self.config
-        if c is not None:
-            return (
-                c.c_vehicle * self.n_vehicles
-                + cb.distance + cb.energy + cb.time + cb.penalty
-            )
-        return cb.distance + cb.energy + cb.time + cb.penalty
+        if c is None:
+            return ObjectiveWeights().apply(cb) + cb.penalty
+        return c.c_vehicle * self.n_vehicles + c.objective.apply(cb) + cb.penalty
 
     def __lt__(self, other: Individual) -> bool:
         return self.cost < other.cost
@@ -115,12 +100,7 @@ def mean_pairwise_bpd(population: list[Individual]) -> float:
 
 def decoded_solution_hash(individual: Individual) -> frozenset[tuple[int, ...]]:
     """Hash of decoded routes (order-independent)."""
-    if individual.cached_routes is not None:
-        routes = individual.cached_routes
-    else:
-        # We don't have instance/vehicle here, so only use cached routes
-        return frozenset()
-    return frozenset(tuple(r) for r in routes if len(r) > 2)
+    return frozenset(tuple(r) for r in individual.routes or [] if len(r) > 2)
 
 
 def distinct_decoded_solutions(population: list[Individual]) -> int:
@@ -133,6 +113,41 @@ def distinct_decoded_solutions(population: list[Individual]) -> int:
     return len(hashes)
 
 
+def _distance_matrix(pool: list[Individual]) -> np.ndarray:
+    """Broken-pairs distance between all tours: the share of customers whose
+    successor differs. Infinite on the diagonal."""
+    n = len(pool)
+    if n == 0:
+        return np.zeros((0, 0))
+    genes = np.array([i.chromosome.genes for i in pool])
+    succ = np.empty_like(genes)
+    np.put_along_axis(succ, genes - 1, np.roll(genes, -1, axis=1), axis=1)
+    d = (succ[:, None, :] != succ[None, :, :]).mean(axis=2)
+    np.fill_diagonal(d, np.inf)
+    return d
+
+
+def _set_biased_fitness(
+    pool: list[Individual], d: np.ndarray, n_elite: int, n_close: int,
+) -> None:
+    """BF = rank_cost + (1 - n_elite/mu) * rank_diversity. `pool` is kept
+    sorted by cost, so rank_cost is the position."""
+    mu = len(pool)
+    if mu == 0:
+        return
+    if mu == 1:
+        closeness = np.zeros(1)
+    else:
+        k = min(n_close, mu - 1)
+        closeness = np.sort(d, axis=1)[:, :k].mean(axis=1)
+    rank_div = np.empty(mu, int)
+    rank_div[np.argsort(-closeness, kind="stable")] = np.arange(1, mu + 1)
+    weight = max(0.0, 1.0 - n_elite / mu)
+    for i, ind in enumerate(pool):
+        ind.rank_cost, ind.rank_diversity = i + 1, int(rank_div[i])
+        ind.biased_fitness = ind.rank_cost + weight * ind.rank_diversity
+
+
 class BiasedFitnessPopulation:
     """Two sorted sub-populations (feasible / infeasible) with BPD biased fitness."""
 
@@ -142,7 +157,10 @@ class BiasedFitnessPopulation:
         self.infeasible: list[Individual] = []
         self._seen: set[tuple[int, ...]] = set()
 
-    def insert(self, ind: Individual) -> bool:
+    def insert(self, ind: Individual, evict: bool = True) -> bool:
+        """Add unless its giant tour is already present. With `evict`, the
+        costliest individual leaves when the population is over max_size;
+        biased-fitness runs pass False and call `select_survivors` instead."""
         genes = tuple(ind.chromosome.genes)
         if genes in self._seen:
             return False
@@ -150,102 +168,46 @@ class BiasedFitnessPopulation:
         pool = self.feasible if ind.feasible else self.infeasible
         pool.append(ind)
         pool.sort(key=lambda i: i.cost)
-        total = len(self.feasible) + len(self.infeasible)
-        while total > self.max_size:
-            # Find individual with worst BF across both pools
-            worst_ind = None
-            worst_bf = -1.0
-            worst_pool = None
-            for p, name in (
-                (self.feasible, "feasible"),
-                (self.infeasible, "infeasible"),
-            ):
-                if p:
-                    candidate = p[-1]
-                    bf = (candidate.biased_fitness
-                          if candidate.biased_fitness is not None
-                          else candidate.cost)
-                    if bf > worst_bf:
-                        worst_bf = bf
-                        worst_ind = candidate
-                        worst_pool = p
-            if worst_ind is not None:
-                worst_pool.remove(worst_ind)
-                self._seen.discard(tuple(worst_ind.chromosome.genes))
-            total -= 1
+        while evict and len(self) > self.max_size:
+            pools = [p for p in (self.feasible, self.infeasible) if p]
+            self._remove(max(pools, key=lambda p: p[-1].cost), -1)
         return True
 
-    def tournament_select(
-        self, pool_name: str, k: int, rng: np.random.Generator,
-    ) -> Individual:
-        """Select from named pool: 'feasible', 'infeasible', or 'merged'."""
-        if pool_name == "merged":
-            combined = self.feasible + self.infeasible
-            if not combined:
-                raise ValueError("Cannot select from empty population")
-            actual_k = min(k, len(combined))
-            idx = rng.integers(0, len(combined), size=actual_k)
-            return min(combined[i] for i in idx)
-        pool = self.feasible if pool_name == "feasible" else self.infeasible
-        if not pool:
-            # Fallback: draw from the other pool so reproduction never stalls
-            other = self.infeasible if pool_name == "feasible" else self.feasible
-            if not other:
-                raise ValueError("Both sub-populations empty")
-            actual_k = min(k, len(other))
-            idx = rng.integers(0, len(other), size=actual_k)
-            return min(other[i] for i in idx)
-        actual_k = min(k, len(pool))
-        idx = rng.integers(0, len(pool), size=actual_k)
-        return min(pool[i] for i in idx)
+    def _remove(self, pool: list[Individual], index: int) -> None:
+        gone = pool.pop(index)
+        self._seen.discard(tuple(gone.chromosome.genes))
 
     def tournament_select_mixed(self, k: int, rng: np.random.Generator) -> Individual:
-        """Draw from both pools in proportion to their size."""
+        """Tournament over both pools, by biased fitness where it is known
+        (docs/04 sec 4.8), by cost otherwise."""
         combined = self.feasible + self.infeasible
         if not combined:
             raise ValueError("Cannot select from empty population")
-        actual_k = min(k, len(combined))
-        idx = rng.integers(0, len(combined), size=actual_k)
-        return min(combined[i] for i in idx)
+        idx = rng.integers(0, len(combined), size=min(k, len(combined)))
+        picks = [combined[i] for i in idx]
+        if all(i.biased_fitness is not None for i in picks):
+            return min(picks, key=lambda i: (i.biased_fitness, i.cost))
+        return min(picks)
 
-    def recompute_biased_fitness(
-        self, n_elite: int, n_close: int,
-    ) -> None:
-        """Recompute biased fitness from current ranks."""
+    def recompute_biased_fitness(self, n_elite: int, n_close: int) -> None:
         for pool in (self.feasible, self.infeasible):
-            if not pool:
-                continue
-            mu = len(pool)
-            # Sort by cost for rank_cost
-            by_cost = sorted(pool, key=lambda i: i.cost)
-            for rank, ind in enumerate(by_cost, 1):
-                ind.rank_cost = rank
-            # Precompute BPD matrix
-            genes_list = [ind.chromosome.genes for ind in pool]
-            bpd_matrix = np.zeros((mu, mu))
-            for a in range(mu):
-                for b in range(a + 1, mu):
-                    d = _broken_pairs_distance(genes_list[a], genes_list[b])
-                    bpd_matrix[a, b] = d
-                    bpd_matrix[b, a] = d
-            # Compute avg BPD to n_close nearest neighbours
-            for i, ind in enumerate(pool):
-                row = bpd_matrix[i]
-                # Exclude self (distance 0)
-                sorted_idx = np.argsort(row)
-                nbr_idx = [j for j in sorted_idx if j != i][:n_close]
-                if nbr_idx:
-                    ind.bpd_avg = float(np.mean([row[j] for j in nbr_idx]))
-                else:
-                    ind.bpd_avg = 0.0
-            # Rank by diversity (1 = most diverse, i.e., highest avg BPD)
-            by_div = sorted(pool, key=lambda i: i.bpd_avg, reverse=True)
-            for rank, ind in enumerate(by_div, 1):
-                ind.rank_diversity = rank
-            # BF = rank_cost + (1 - n_elite/mu) * rank_diversity
-            for ind in pool:
-                weight = 1.0 - n_elite / mu
-                ind.biased_fitness = ind.rank_cost + weight * ind.rank_diversity
+            _set_biased_fitness(pool, _distance_matrix(pool), n_elite, n_close)
+
+    def select_survivors(self, mu: int, n_elite: int, n_close: int) -> None:
+        """Trim each pool to mu: clones first, then worst biased fitness,
+        re-ranking after every removal (docs/04 sec 4.3)."""
+        for pool in (self.feasible, self.infeasible):
+            d = _distance_matrix(pool)
+            while len(pool) > mu:
+                _set_biased_fitness(pool, d, n_elite, n_close)
+                clone = d.min(axis=1) == 0.0
+                worst = max(
+                    range(1, len(pool)),  # never the pool's best
+                    key=lambda i: (clone[i], pool[i].biased_fitness),
+                )
+                self._remove(pool, worst)
+                d = np.delete(np.delete(d, worst, 0), worst, 1)
+            _set_biased_fitness(pool, d, n_elite, n_close)
 
     @property
     def best(self) -> Individual | None:

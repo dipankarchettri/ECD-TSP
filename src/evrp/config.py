@@ -46,6 +46,24 @@ class SolverConfig(BaseModel):
     charging_model: str = "linear"
 
 
+class ObjectiveWeights(BaseModel):
+    """Weights of the variable cost terms in the GA objective (c_vehicle, the
+    fixed cost per route, is separate). Applied identically by Split, local
+    search and the final cost, so all three optimise the same thing."""
+
+    distance: float = 1.0
+    energy: float = 1.0
+    time: float = 1.0
+    battery: float = 1.0
+
+    def apply(self, cost) -> float:
+        """Weighted sum of a CostBreakdown's variable (non-penalty) terms."""
+        return (
+            self.distance * cost.distance + self.energy * cost.energy
+            + self.time * cost.time + self.battery * cost.battery
+        )
+
+
 class GAConfig(BaseModel):
     """GA configuration — Milestone 5 plain GA.
 
@@ -74,11 +92,28 @@ class GAConfig(BaseModel):
     max_generations: int = 100_000
     seed: int = 42
     c_vehicle: float = 1000.0
+    objective: ObjectiveWeights = ObjectiveWeights()
+    # Fleet-size cap. None: as many routes as pay off. With a cap, customers
+    # that do not fit are left out at `unserved_penalty` each (elastic, like
+    # every other constraint), which must exceed any detour worth making.
+    max_vehicles: int | None = None
+    unserved_penalty: float = 10_000.0
+    # Route elimination (evrp.ga.fleet): exact route evaluations spent per
+    # generation on trying to serve everyone with one route fewer. 0 = off.
+    fleet_reduction_evals: int = 0
+    # Share of offspring made by ruin-and-recreate of one parent instead of
+    # crossover, removing up to ruin_max_customers. Needs local search.
+    p_ruin: float = 0.0
+    ruin_max_customers: int = 15
+    ruin_max_evals: int = 300
     nn_seed_fraction: float = 0.25
     # Milestone 6: local search
     use_local_search: bool = False
     p_ls: float = 0.20
-    ls_max_evals: int = 200
+    # Exact route evaluations one local-search call may spend (a cap: most
+    # calls reach a local optimum well before it).
+    ls_max_evals: int = 20_000
+    ls_neighbours: int = 20
     ls_time_share_warn: float = 0.50
     # Milestone 6: biased fitness
     use_biased_fitness: bool = False

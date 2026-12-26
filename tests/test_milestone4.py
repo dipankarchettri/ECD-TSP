@@ -325,11 +325,21 @@ class TestEvaluator:
         model = AbstractUnitRateModel(rate=1.0)
         vehicle = inst.vehicles[0]
         stations = {s.id: s for s in inst.stations}
-        route = [0, 1, 3, 0]  # station (id=3) at position 2 of route
+        route = [0, 1, 3, 2, 0]  # station (id=3) at position 2 of route
         result = evaluate_route(route, inst, model, vehicle, stations)
         # charge_kwh is keyed by ROUTE POSITION, not node id (a route may
         # revisit a station, so node id would alias).
-        assert 2 in result.charge_kwh
+        # It arrives with 1.0 on board and needs 2.5 to finish: buy 1.5. (The
+        # greedy rule used to buy the full 2.5, ignoring what was on board.)
+        assert result.charge_kwh == {2: pytest.approx(1.5)}
+        assert result.feasible
+
+    def test_no_charge_when_the_battery_already_covers_the_rest(self):
+        inst = _instance_with_station()
+        model = AbstractUnitRateModel(rate=1.0)
+        stations = {s.id: s for s in inst.stations}
+        result = evaluate_route([0, 1, 3, 0], inst, model, inst.vehicles[0], stations)
+        assert not any(result.charge_kwh.values())
         assert result.feasible
 
 

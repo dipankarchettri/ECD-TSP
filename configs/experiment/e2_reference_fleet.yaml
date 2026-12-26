@@ -1,0 +1,72 @@
+# Published fleet sizes for the large Schneider instances with PARTIAL recharging.
+#
+# Source: Keskin & Catay, working paper version of "Partial recharge strategies
+# for the electric vehicle routing problem with time windows" (Sabanci
+# University eprint 26033), Table 4. "vehicles" is the smallest fleet over its
+# four recharge strategies. "distance" is the best distance at that fleet,
+# rebuilt from the table's full-recharge distance and percentage change (so
+# accurate to about 0.01%); null where the paper prints none because the fleet
+# differs from the full-recharge one.
+#
+# Why this file exists: the literature minimises vehicles first, distance
+# second. best_known.yaml has distances only, and a shorter distance bought
+# with more vehicles is not a better solution. Always compare fleets first.
+
+c101_21: { vehicles: 12, distance: 1043.29 }
+c102_21: { vehicles: 11, distance: 1031.93 }
+c103_21: { vehicles: 10, distance: null }
+c104_21: { vehicles: 10, distance: 882.01 }
+c105_21: { vehicles: 11, distance: 1036.44 }
+c106_21: { vehicles: 11, distance: 1023.06 }
+c107_21: { vehicles: 11, distance: 1013.3 }
+c108_21: { vehicles: 11, distance: 999.33 }
+c109_21: { vehicles: 10, distance: 931.02 }
+c201_21: { vehicles: 4, distance: 629.61 }
+c202_21: { vehicles: 4, distance: 629.61 }
+c203_21: { vehicles: 4, distance: 629.56 }
+c204_21: { vehicles: 4, distance: 629.87 }
+c205_21: { vehicles: 4, distance: 629.78 }
+c206_21: { vehicles: 4, distance: 629.87 }
+c207_21: { vehicles: 4, distance: 629.87 }
+c208_21: { vehicles: 4, distance: 629.87 }
+r101_21: { vehicles: 18, distance: 1635.57 }
+r102_21: { vehicles: 16, distance: 1458.75 }
+r103_21: { vehicles: 13, distance: 1264.2 }
+r104_21: { vehicles: 11, distance: null }
+r105_21: { vehicles: 15, distance: 1373.88 }
+r106_21: { vehicles: 13, distance: null }
+r107_21: { vehicles: 12, distance: 1118.11 }
+r108_21: { vehicles: 11, distance: 1030.77 }
+r109_21: { vehicles: 13, distance: 1193.34 }
+r110_21: { vehicles: 11, distance: null }
+r111_21: { vehicles: 12, distance: 1083.52 }
+r112_21: { vehicles: 11, distance: 1016.82 }
+# The paper prints -8.38% here, far from every other source (1255.81 in
+# best_known.yaml), so it is probably a misprint; the distance is left out.
+r201_21: { vehicles: 3, distance: null }
+r202_21: { vehicles: 3, distance: 1052.32 }
+r203_21: { vehicles: 3, distance: 895.54 }
+r204_21: { vehicles: 2, distance: 780.12 }
+r205_21: { vehicles: 3, distance: 987.36 }
+r206_21: { vehicles: 3, distance: 922.7 }
+r207_21: { vehicles: 2, distance: 846.63 }
+r208_21: { vehicles: 2, distance: 736.12 }
+r209_21: { vehicles: 3, distance: 868.95 }
+r210_21: { vehicles: 3, distance: 843.4 }
+r211_21: { vehicles: 2, distance: null }
+rc101_21: { vehicles: 15, distance: null }
+rc102_21: { vehicles: 14, distance: null }
+rc103_21: { vehicles: 13, distance: 1329.16 }
+rc104_21: { vehicles: 11, distance: 1202.25 }
+rc105_21: { vehicles: 14, distance: 1458.07 }
+rc106_21: { vehicles: 13, distance: null }
+rc107_21: { vehicles: 12, distance: 1260.6 }
+rc108_21: { vehicles: 11, distance: 1183.48 }
+rc201_21: { vehicles: 4, distance: 1446.84 }
+rc202_21: { vehicles: 3, distance: 1416.11 }
+rc203_21: { vehicles: 3, distance: 1069.27 }
+rc204_21: { vehicles: 3, distance: 886.21 }
+rc205_21: { vehicles: 3, distance: 1262.01 }
+rc206_21: { vehicles: 3, distance: 1206.07 }
+rc207_21: { vehicles: 3, distance: 992.09 }
+rc208_21: { vehicles: 3, distance: 839.74 }

@@ -180,7 +180,8 @@ def insert_stations(
                 needed = energy_to_next_charge_stop(
                     route, pos, instance, energy_model, payload_kg, stations, temp_c,
                 )
-                charge = max(0.0, min(soc_max_kwh - soc_kwh, needed))
+                shortfall = needed - (soc_kwh - soc_min_kwh)
+                charge = max(0.0, min(soc_max_kwh - soc_kwh, shortfall))
                 soc_kwh += charge
             else:
                 customer = instance.customers[curr - 1]

@@ -65,6 +65,14 @@ def split(giant_tour, ctx):
     return backtrack(pred), cost[n]
 ```
 
+**As implemented (2026-12-26).** `insert_stations` inside Split tried one station at a
+time and could reject segments that are feasible. Split now runs on
+`evrp.optimise.kernel`: for each start `i` one labelling pass places stations optimally
+(within a beam) for every end `j` at once, compiled with Numba. Segment weights, local
+search and the final evaluation use the same cost, so a plan is never feasible in one and
+late in another. With a fleet cap (`max_vehicles`) the DP gains a dimension for routes
+used, and customers that do not fit are left out at `unserved_penalty` each.
+
 **Complexity note for the thesis:** `O(n²)` Split calls × `O(m)` station insertion each →
 `O(n³)` worst case, but the `break` on capacity keeps the inner loop at `O(Ψ/q̄)` in
 practice. Measure and report the actual average.
@@ -132,7 +140,20 @@ Apply with probability `p_mut = 0.10`, choose uniformly:
 - **Swap** two random customers
 - **Or-opt shift** — move a segment of 1–3 customers to a random position
 - **Inversion** — reverse a random sub-sequence (2-opt in giant-tour space)
-- **Station reset** — clear all inserted stations for one route, forcing re-insertion
+- **Station reset** — not needed as implemented: stations are re-placed whenever a route
+  changes
+
+With probability `p_ruin` a child is made by **ruin-and-recreate** of one parent instead
+of crossover: a customer and some of its nearest neighbours are taken out and fitted back
+in without adding a vehicle. Crossover seldom produces a plan with a tight fleet, so
+without this the best plans are hardly refined.
+
+### Route elimination
+
+Once per generation (`fleet_reduction_evals > 0`) one route of a best-fleet plan is taken
+apart and its customers fitted into the others, ejecting one or two easier customers when
+one fits nowhere (Nagata and Bräysy 2009). Cost-improving moves alone almost never empty
+a route.
 
 ### Local search (the memetic part) — applied to offspring with prob. `p_ls`
 
@@ -152,7 +173,10 @@ neighbours of each customer. This cuts local search from `O(n²)` to `O(n·Γ)` 
 no quality loss and is standard practice (Toth & Vigo). Without it, your local search
 will dominate runtime.
 
-The last two moves are E-VRP–specific and are where your LP duals plug in.
+**As implemented:** `relocate` moves 1–3 customers and `swap` exchanges up to 2×2. The two
+station moves have no operators of their own, because stations are re-placed optimally
+whenever a route is costed. Moves are judged by full route cost, stations and charging
+included, after a lower-bound filter that rejects most of them in constant time.
 
 ---
 
