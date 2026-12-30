@@ -34,7 +34,7 @@ class ChargingCurve:
         # charging as ~3600x slower than T0 does for the same station,
         # so the LP avoided charging entirely and ate the (cheaper) SoC-
         # shortfall penalty instead -- the root cause of the T0-vs-LP
-        # disagreement in m7.md's sixth finding.
+        # disagreement.
         return capacity_kwh / power_kw * self.tail_factor
 
     def pieces(

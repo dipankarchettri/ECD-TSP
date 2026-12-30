@@ -135,7 +135,7 @@ def energy_to_next_charge_stop(
     was traced as the direct cause of `insert_stations` stacking
     redundant, ever-more-desperate station insertions instead of
     recognizing that a single, correctly-placed station already resolves
-    everything downstream -- see m7.md's twentieth finding. Charging to
+    everything downstream. Charging to
     `soc_max` unconditionally ("full") fixes that but overshoots whenever
     less would do, costing unnecessary charging TIME that can blow a
     downstream time window the myopic-but-insufficient formula would not
@@ -238,7 +238,7 @@ def evaluate_route(
     charge_weights : priced as kwh * (station.price + charge_weights.degradation),
         matching solve_charging_lp's identical formula. Populates
         cost.battery (docs/09_ga_code_audit.md previously flagged this
-        field as "dead in the GA loop" -- see m7.md's fifteenth finding).
+        field as "dead in the GA loop").
 
     Returns EvaluationResult with CostBreakdown, feasibility flag, SoC history,
     violations dict, and per-position charge_kwh.
@@ -494,11 +494,11 @@ def compute_routes_cost(
     degradation) -- previously missing entirely (this function summed
     distance + energy-*consumed* + time only, never the currency price
     paid to *buy* that energy at a station). Invisible while the energy
-    calibration bug made charging happen rarely (m7.md's Bug 1); once
+    calibration bug made charging happen rarely; once
     fixed, this meant the GA had literally no cost signal distinguishing a
     cheap station from an expensive one, and disagreed with
     solve_milp_exact's objective (which always priced it) on any route
-    that charges -- see m7.md's fourteenth finding and
+    that charges -- see
     tests/test_milp_exact.py::test_objective_matches_compute_routes_cost.
     Matches solve_charging_lp's identical `nd.price + weights.degradation`
     formula (lp_charging.py) for consistency across T0/T1/T2.
@@ -507,8 +507,8 @@ def compute_routes_cost(
     rule the GA's own routes are planned with (optimise/kernel.py).
     Pass "full" only when comparing against a route whose charging was
     decided by the T1 LP or the exact MILP, which may move charge between
-    stops in ways no fixed rule reproduces (m7.md's fourteenth finding;
-    tests/test_milp_exact.py cross-checks this directly).
+    stops in ways no fixed rule reproduces (cross-checked in
+    tests/test_milp_exact.py).
 
     start_time_s / start_soc_kwh: passed to evaluate_route for every route;
     used to cost one vehicle's remaining plan from its current position
@@ -620,7 +620,7 @@ def compute_cost_from_lp(
     cost) as a graded penalty — never returns inf.
     battery = charging cost (kwh * (price + degradation)), matching
     evaluate_route's identical formula -- previously missing here too
-    (m7.md's fifteenth finding: this field was dead across BOTH the T0 and
+    (this field was dead across BOTH the T0 and
     T1 evaluation paths, not just T0).
     """
     weights = charge_weights or CostWeights()

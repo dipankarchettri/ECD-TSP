@@ -38,8 +38,11 @@ notebooks/
 *.osrm*
 src/data/
 
-# Local Claude Code settings (machine-specific gateway/key)
-.claude/settings.json
+# AI assistant files and working notes, kept on this machine only
+.claude/
+CLAUDE.md
+m7.md
+docs/09_milestone5_session_notes.md
 
 # Frontend dependencies and build output
 frontend/node_modules/
@@ -53,3 +56,7 @@ thesis/
 
 # Demo launcher PIDs and logs
 .demo/
+
+# Proposal and presentation material, not source code
+kscst/
+PPT_MODULES.md

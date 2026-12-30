@@ -5,7 +5,7 @@
 wherever a charge amount becomes a dwell time. The benchmark instances are
 dimensionless (Schneider's refuelling rate is already in its own time
 units), which is why every charging-time site used `kwh / power_kw` with no
-factor (m7.md's sixth finding). Applied to Bengaluru that made a 3 kWh
+factor. Applied to Bengaluru that made a 3 kWh
 charge at 60 kW take 0.05 s instead of 3 minutes.
 
 The convention is now explicit: `Instance.time_units_per_hour`, read from

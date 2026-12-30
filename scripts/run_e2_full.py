@@ -3,13 +3,13 @@
 92 Schneider instances (36 small + 56 large) x 30 seeds = 2760 runs. The
 pilot (scripts/run_e2_static_pilot.py) scoped this down to 3 large
 instances x 5 seeds because best_known.yaml only had 10/56 large
-references and no small ones; that gap is now closed (m7.md/the session
-that added Yu, Anh & Chen 2023's Table A1-A7 data) so the full spec is
+references and no small ones; that gap is now closed (Tables A1-A7 of
+Yu, Anh & Chen 2023 were added) so the full spec is
 reportable.
 
 Config: configs/experiment/e2_static_pilot.yaml, use_local_search only.
 This is the one configuration that was never the worst option on any of
-the three pilot-tested instances (m7.md's thirty-first finding) -- the
+the three pilot-tested instances -- the
 full M6 feature set (biased fitness + adaptive penalties/sub-populations)
 is not used here because its own tuning (chosen against Solomon C101) was
 shown not to transfer cleanly to Schneider-large scale.

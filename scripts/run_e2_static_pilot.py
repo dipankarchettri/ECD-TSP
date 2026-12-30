@@ -4,14 +4,13 @@ Full E2 spec is 56 large Schneider instances x 30 seeds -- not feasible in
 one interactive session (same situation RQ1 and the M7 gate faced).
 Scoped pilot: one instance per Schneider family (C/R/RC), chosen from the
 10 large instances with a best-known reference populated in
-data/instances/benchmark/best_known.yaml (see m7.md's station-duplication
-and best-known-sourcing findings) -- otherwise "gap to best-known" has
+data/instances/benchmark/best_known.yaml -- otherwise "gap to best-known" has
 nothing to report against.
 
 Config: configs/experiment/e2_static_pilot.yaml, use_local_search only
 (matches RQ1's proven-fast settings; use_biased_fitness and
 use_subpops_and_adaptive are NOT enabled here -- see that file's own
-comment and m7.md's twenty-ninth finding for why: relaxed mode disables
+comment for why: relaxed mode disables
 a key pruning path in Split's DP and was ~800x slower per call on a
 100-customer instance in isolated testing, never having been tested at
 this scale before this pilot).

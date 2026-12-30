@@ -14,7 +14,7 @@ def test_placeholder():
 
 
 def test_relaxed_mode_is_fast_and_actually_admits_a_tw_violation():
-    """Regression for m7.md's thirtieth finding: relaxed=True used to be
+    """Regression: relaxed=True used to be
     both catastrophically slow (~800x per call on a 100-customer
     instance, confirmed directly at 4.79s vs 0.006s) AND silently broken
     -- the corridor-repair retry block unconditionally discarded any
@@ -73,7 +73,7 @@ def test_partition_includes_stations_the_dp_relied_on():
     station-repaired route the DP costed an arc on, not a bare
     reconstruction from the raw customer IDs.
 
-    Found via a real energy-calibration investigation (m7.md): the DP's
+    Found via a real energy-calibration investigation: the DP's
     inner loop computed `arc_cost` from a station-repaired route
     (`insert_stations` + `evaluate_route`) to decide whether an arc was
     worth taking, then discarded that repaired route entirely --
@@ -97,7 +97,7 @@ def test_partition_includes_stations_the_dp_relied_on():
     model = AbstractUnitRateModel(rate=inst.metadata["energy_rate"])
     station_map = {s.id: s for s in inst.stations}
 
-    # The exact customer order from the m7.md investigation that triggered
+    # The exact customer order that triggered
     # this bug: only feasible with a station inserted near the end.
     genes = [72, 76, 90, 88, 16, 37, 75]
     partition, _ = prins_split(genes, inst, model, vehicle, station_map)
@@ -109,7 +109,7 @@ def test_insert_stations_finds_proactive_charge_before_energy_hungry_customer():
     round-trip energy need exceeds capacity, not just react to violations
     after the fact.
 
-    Root-caused in m7.md: on `r101_21`, customer 64's round trip needs
+    On `r101_21`, customer 64's round trip needs
     93.04 units of energy against a 62.14 capacity -- genuinely requiring
     a station on both the outbound and return leg. The outbound leg alone
     (0->64) never trips the SoC floor, so a purely reactive repair (only

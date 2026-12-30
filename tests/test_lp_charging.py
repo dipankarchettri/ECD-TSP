@@ -168,7 +168,7 @@ def test_deterministic_lp():
 
 # ---------------------------------------------------------------------------
 # 5b. Charging duration matches T0's convention: D = z / power_kw, no unit
-#     conversion. Regression test for the bug in m7.md's sixth finding: a
+#     conversion. Regression test: a
 #     stray 3600.0 previously made the LP see charging as ~3600x slower
 #     than evaluate_route (T0) does for the same station, so the LP always
 #     preferred eating the SoC-shortfall penalty over ever buying energy.

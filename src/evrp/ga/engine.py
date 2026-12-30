@@ -129,7 +129,7 @@ def _evaluate_chromosome(
     """Split a chromosome and evaluate its routes. Returns (result, routes).
 
     Split always works at T0; `tier` only refines the cost of the routes it
-    chose (.claude/rules/optimiser.md). relaxed admits late service at
+    chose (docs/02 sec 2.4). relaxed admits late service at
     omega_tw per unit; load and charge stay hard limits.
     """
     routes, _ = prins_split(

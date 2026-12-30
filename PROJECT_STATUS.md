@@ -1,5 +1,8 @@
 # Project Status
 
+> Development log of milestones 5 and 6, kept for reference. For the current state see the
+> [README](README.md) and [docs/10_results.md](docs/10_results.md).
+
 ## Milestone 5 (committed `0413701`) — GA core
 
 Plain memetic GA with OX crossover, swap/or-opt/inversion mutations, Prins Split,
@@ -110,7 +113,6 @@ Outstanding work from M6 defects and future milestones.
 | `tests/test_split.py` | Prins Split tests |
 | `tests/test_lp_charging.py` | LP solver tests |
 | `docs/09_ga_code_audit.md` | Full 16-mechanism audit report |
-| `docs/09_milestone5_session_notes.md` | Session notes, defect details, M6 results |
 | `configs/ga.yaml` | GA-specific parameters |
 | `configs/default.yaml` | Default vehicle, cost, solver, GA, simulator params |
 | `results/ablation_m6.parquet` | M6 ablation data (5 seeds) |

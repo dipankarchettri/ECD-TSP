@@ -2,8 +2,8 @@
 
 Coverage: default (T0) behaviour is unchanged, T1/T2 cascades run without
 error and still find good solutions, and the tier-agnostic feasibility fix
-(T1/T2's `result.feasible` means "the LP solved", not "zero violations" --
-see m7.md) is correct.
+(T1/T2's `result.feasible` means "the LP solved", not "zero violations")
+is correct.
 """
 
 from __future__ import annotations

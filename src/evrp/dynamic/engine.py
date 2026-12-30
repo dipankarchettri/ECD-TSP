@@ -5,8 +5,7 @@ dispatching pre-generated events to `reoptimise()` -> figures computed from
 what the vehicles did (evrp.dynamic.kpi).
 
 With every rate at 0 this is exactly the dod=0 static-equivalence path: the
-plan of run_ga is returned unchanged (.claude/rules/dynamic.md's
-degenerate-case gate).
+plan of run_ga is returned unchanged (docs/05 sec 5.7).
 
 The event stream fixes times and types; `resolve_events` then attaches the
 state-dependent parts, once, so that every policy faces the same day:
@@ -136,7 +135,7 @@ def run_dynamic(
 
     disruption_rate is the rate of new orders; all rates are per hour. With
     every rate at 0 this must reproduce run_ga's result exactly (the dod=0
-    validation invariant, .claude/rules/dynamic.md).
+    validation invariant, docs/05 sec 5.7).
 
     plan: a result of `initial_plan` to start from instead of solving here.
     """

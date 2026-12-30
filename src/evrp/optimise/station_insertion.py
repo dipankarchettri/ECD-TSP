@@ -23,9 +23,9 @@ def build_corridor_table(
     that only appears in the corridor at delta >= ~0.57 -- with the
     tighter default, that placement was structurally unreachable no
     matter how the repair operator searched, since a candidate excluded
-    from the corridor table never gets tried at all (see m7.md's
-    twenty-second finding, combined with the retry-with-exclusion fix in
-    split.py -- both were needed together to reach this exact route).
+    from the corridor table never gets tried at all (the
+    retry-with-exclusion fix in split.py and this one were
+    needed together to reach this exact route).
 
     O(N^2 * |stations|).  Build once per instance.
     """
@@ -78,7 +78,7 @@ def insert_stations(
     between customers 1 and 4, and ALSO needs station 8 between the depot
     and customer 5 -- excluding station 6 everywhere (rather than just at
     the one departure point that was wrong) makes the route entirely
-    unreachable instead of fixing it (see m7.md's twenty-second finding).
+    unreachable instead of fixing it.
     """
     if len(instance.stations) == 0:
         return list(route_nodes)
@@ -169,8 +169,8 @@ def insert_stations(
                 # recognizing the first one already resolved everything.
                 # Confirmed as the actual root cause of `insert_stations`
                 # returning None (route judged unfixable) on MILP-proven-
-                # feasible routes at the c101C5/r105C5 scale (m7.md's
-                # twentieth finding). Charging unconditionally to soc_max
+                # feasible routes at the c101C5/r105C5 scale. Charging
+                # unconditionally to soc_max
                 # ("full") fixes this too but overshoots whenever less
                 # would do, costing unnecessary charging time that can
                 # blow a downstream time window the correct, minimal
@@ -223,7 +223,7 @@ def insert_stations(
             # anything. `_pick_station` has no visibility into this (it
             # only scores by detour distance), so filter it out here
             # instead. Confirmed directly on c101C5 once the corridor was
-            # widened (m7.md's twenty-third finding): min-detour picked
+            # widened: min-detour picked
             # station 7 at the arc into the depot even though reaching 7
             # from that point alone required more energy than was left,
             # producing a self-inflicted second violation and a wasted
@@ -262,8 +262,8 @@ def insert_stations(
         # round-trip energy need exceeds capacity: the outbound leg alone
         # never trips a violation, so the algorithm never considers
         # charging before that customer, and it can starve indefinitely on
-        # the return leg with no reachable station there either (see
-        # m7.md's r101_21/rc101_21 finding -- customers needing a station
+        # the return leg with no reachable station there either (seen on
+        # r101_21 and rc101_21: customers needing a station
         # on BOTH the outbound and return leg). Fix: walk backward through
         # every earlier gap since the last charge point (a station, or the
         # depot at the start of this route) and try inserting a station on

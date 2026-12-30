@@ -5,7 +5,7 @@ instances = 6720 runs, not feasible in this session). This runs 4 configs
 x N seeds x M instances instead, holding routing fixed per (instance, seed)
 and varying only the charging policy, so the comparison isolates the
 charging decision the way E3 intends without needing 4 independent GA
-searches. See m7.md for the full scope-reduction rationale.
+searches.
 
 Configs
 -------
@@ -50,8 +50,8 @@ def _load(name: str):
     # the parser directly. An earlier version of this script copied
     # `rate = consumption_rate / (velocity * 3600.0)` from a pre-existing
     # scratch script (measure_t0_t1_gap.py), which under-scales energy
-    # consumption by ~3600x whenever velocity ~= 1 (as in these files) --
-    # see m7.md for the full story. That made every route in this pilot
+    # consumption by ~3600x whenever velocity ~= 1 (as in these files).
+    # That made every route in this pilot
     # look absurdly energy-rich; this is the fix.
     energy_model = AbstractUnitRateModel(rate=inst.metadata["energy_rate"])
     # Use the parser's own default vehicle (soc_min_frac=0.0) rather than an

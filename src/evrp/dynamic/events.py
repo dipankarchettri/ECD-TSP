@@ -32,7 +32,7 @@ class EventType:
 
 
 # Tie-break order for events sharing an identical timestamp
-# (.claude/rules/dynamic.md: SERVICE_END < ARRIVAL < DISRUPTION).
+# (SERVICE_END < ARRIVAL < DISRUPTION).
 _TYPE_PRIORITY = {
     EventType.SERVICE_END: 0,
     EventType.ARRIVAL: 1,

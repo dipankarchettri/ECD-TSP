@@ -68,8 +68,8 @@ class MILPDiagnostics:
         objective's `omega_soc`/`omega_tw` terms make violations *costly*,
         not *forbidden* (mirrors solve_charging_lp's own
         `feasible = lat.sum() < 1e-6 and zet.sum() < 1e-6`, which this
-        exact-MILP baseline previously lacked -- see m7.md's thirteenth
-        finding: under the corrected energy calibration, several C5-scale
+        exact-MILP baseline previously lacked: under the corrected
+        energy calibration, several C5-scale
         "optimal" solutions turned out to route over 2x the vehicle's
         capacity, entirely absorbed by the `zet` slack, invisible under the
         old under-calibrated energy model where `zet` was always ~0
@@ -148,7 +148,7 @@ def solve_milp_exact(
     script use, and it is WRONG whenever the true optimum needs a station
     revisit (confirmed on `c103C5`: the GA legitimately beat this MILP's
     "optimum" by revisiting a station the un-duplicated formulation
-    cannot represent at all -- m7.md's twenty-first finding). Docs/01
+    cannot represent at all). Docs/01
     suggests `beta ~= ceil(|K| * 1.5)` (K = fleet-size bound) for a
     solver that can handle it; at C5 scale that's beta=8, which timed out
     every test in this file even at 300s. Pass `station_duplication_beta=2`
@@ -355,8 +355,7 @@ def solve_milp_exact(
     # by a factor of (n-1). Invisible under the old, wrong energy
     # calibration: with charging almost never happening (z always ~0),
     # 0 times any inflated coefficient is still 0. Surfaced once the
-    # corrected calibration made these C5 routes genuinely need to charge
-    # (see m7.md's fifteenth finding).
+    # corrected calibration made these C5 routes genuinely need to charge.
     for j in all_nodes:
         if is_station[j]:
             c_obj[z_off + j] += station_price[j] + weights.degradation
@@ -479,8 +478,7 @@ def solve_milp_exact(
             # calibrated by 3600x (arc energies tiny relative to capacity,
             # so nothing ever needed the ceiling this constraint was
             # supposed to enforce); surfaced once the correct calibration
-            # made routes genuinely energy-tight. See m7.md's thirteenth
-            # finding.)
+            # made routes genuinely energy-tight.)
             row = np.zeros(nn)
             row[y_off + j] = 1.0
             row[y_off + i] = -1.0
@@ -518,8 +516,7 @@ def solve_milp_exact(
     # convention as dur_s, matching evaluate_route's `refuel_time =
     # charge / sta.power_kw`. A stray *3600 here previously disagreed
     # with T0 by 3600x for the Schneider benchmark's dimensionless
-    # convention -- see m7.md's sixth finding / lp_charging.py's identical
-    # fix.)
+    # convention (lp_charging.py had the same fix).)
     for i in stations:
         if station_power[i] > 0:
             row = np.zeros(nn)

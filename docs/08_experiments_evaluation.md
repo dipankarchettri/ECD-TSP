@@ -1,5 +1,7 @@
 # 08 — Experiments & Evaluation
 
+Results so far: [10_results.md](10_results.md).
+
 ---
 
 ## 8.1 KPIs — log all of these, every run, to parquet

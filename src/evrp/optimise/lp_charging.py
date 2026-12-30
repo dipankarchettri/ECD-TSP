@@ -110,8 +110,7 @@ def solve_charging_lp(
     # arc_time, matching evaluate_route's `refuel_time = charge /
     # sta.power_kw`. A stray 3600.0 here previously made the LP see
     # charging as ~3600x slower than T0 does, so it avoided stations
-    # entirely and ate the SoC-shortfall penalty instead -- see m7.md's
-    # sixth finding.)
+    # entirely and ate the SoC-shortfall penalty instead.)
     for i, nd in enumerate(nodes):
         if nd.is_station and nd.power_kw > 0:
             row = np.zeros(nvar)

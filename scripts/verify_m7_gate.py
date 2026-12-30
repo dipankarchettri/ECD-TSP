@@ -1,7 +1,7 @@
 """Re-verify the M7 gate (docs/07 sec 7.3) under the corrected energy
 calibration and all of this session's fixes.
 
-The original 90.0% (9/10) result (m7.md) was computed with
+The original 90.0% (9/10) result was computed with
 `rate = consumption_rate / (velocity * 3600.0)` -- the same 3600x
 under-calibration bug found and fixed everywhere else this session
 (RQ1, insert_stations, etc). This script redoes the same methodology
@@ -41,13 +41,13 @@ GA_BUDGET_S = 10.0
 # question than what the GA is solving (the GA enforces hard TW
 # feasibility; "feasible" never means "a little late"). Confirmed on
 # r104C5: raising omega_tw to 100 already flips the MILP to a genuinely
-# feasible 2-vehicle solution (m7.md's twenty-seventh finding) -- 2000
+# feasible 2-vehicle solution -- 2000
 # here for headroom on other instances too, verified not to change any
 # already-feasible instance's cost (their lateness was already 0).
 MILP_OMEGA_TW = 2000.0
 # c103C5's true optimum needs to revisit one physical station -- the
-# un-duplicated MILP baseline cannot represent that at all (m7.md's
-# twenty-first/twenty-sixth findings). beta=2 only for this one instance
+# un-duplicated MILP baseline cannot represent that at all.
+# beta=2 only for this one instance
 # (known to need it, ~14s to solve); applying it to every instance would
 # needlessly slow down the ones that don't need it.
 STATION_DUPLICATION = {"c103C5": 2}
@@ -106,8 +106,8 @@ def main():
             # of the relaxation WITH elastic slacks -- not that the route
             # is actually feasible. Comparing the GA (which enforces real
             # feasibility) against a softly-violated "optimum" measures
-            # nothing meaningful (m7.md's twenty-fifth finding, found on
-            # r104C5: MILP's "1593.16" bakes in 57.79s of unpenalized-
+            # nothing meaningful (on r104C5:
+            # MILP's "1593.16" bakes in 57.79s of unpenalized-
             # enough lateness that the GA cannot ethically be compared
             # against). Skip rather than silently reporting a bogus gap.
             print(f"{name}: MILP's own solution is not feasible (elastic slack absorbed a real violation) -- skipped, not a valid gate comparison", flush=True)

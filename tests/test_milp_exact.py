@@ -1,7 +1,7 @@
 """Tests for the exact MILP baseline (solve_milp_exact).
 
-Coverage for the defects found and fixed in the M7 MILP debugging session
-(see m7.md for the full narrative): arc indexing, multi-vehicle depot flow,
+Coverage for the defects found and fixed in the M7 MILP debugging session:
+arc indexing, multi-vehicle depot flow,
 station flow conservation, and objective parity with compute_routes_cost.
 """
 
@@ -36,9 +36,8 @@ def _c5_instance():
     # distance" -- no unit conversion). This fixture previously used
     # `rate = consumption_rate / (velocity * 3600.0)`, the same 3600x
     # under-calibration bug found and fixed everywhere else this session
-    # (m7.md's Bug 1) -- meaning the entire M7 gate (90.0%) was computed
-    # under energy consumption 3600x too generous. Fixed; see m7.md's
-    # thirteenth/fourteenth findings for what changed once corrected.
+    # -- meaning the entire M7 gate (90.0%) was computed
+    # under energy consumption 3600x too generous. Fixed.
     energy_model = AbstractUnitRateModel(rate=inst.metadata["energy_rate"])
     raw_vehicle = inst.vehicles[0]
     vehicle = Vehicle(
@@ -82,7 +81,7 @@ class TestDecodeRoutes:
         """A solution using zero depot arcs must be rejected loudly, not
         papered over as fabricated single-customer routes.
 
-        Regression for Defect 4 (m7.md): before station flow conservation
+        Regression: before station flow conservation
         was added to the constraint matrix, the solver found an "optimal"
         solution routing every customer through stations with in/out-degree
         that never touched the depot, paying no vehicle cost. The old
@@ -108,7 +107,7 @@ class TestDecodeRoutes:
     def test_decodes_multiple_routes_from_multiple_depot_arcs(self):
         """One route per depot out-arc, each edge consumed once.
 
-        Regression for the decoder half of Defect 2 (m7.md): the original
+        Regression: the original
         `_decode_routes` always read `adj[0][0]` without consuming it, so
         it would have silently dropped every route past the first even
         after the depot-flow constraint was fixed to allow more than one
@@ -160,7 +159,7 @@ class TestSolveC5:
         multiple arcs ahead (the MILP, like the T1 LP, optimises the whole
         remaining route's charge amount jointly). Confirmed directly on
         `c101C5`: the same MILP route shows a 4.49/34.16 kWh "shortfall"
-        under "greedy" and zero under "full" (m7.md's fourteenth finding).
+        under "greedy" and zero under "full".
         This is an expected property of the "greedy" heuristic, not a bug
         in the MILP or in `evaluate_route` -- "full" is the correct
         cross-check here because, unlike "greedy", it can never charge
@@ -182,7 +181,7 @@ class TestSolveC5:
         """The MILP's objective must be the GA's shared cost function, not
         a re-declared formula.
 
-        Regression for the objective-mismatch defect (m7.md): the MILP
+        Regression for an objective mismatch: the MILP
         previously priced only vehicle count + distance + charging cost,
         omitting energy and time entirely, which silently made any
         GA-vs-MILP comparison invalid regardless of the MILP's own
@@ -192,7 +191,7 @@ class TestSolveC5:
         on the MILP's own fixed routes, NOT compute_routes_cost with a T0
         charge_policy. Neither "greedy" (myopic, next-arc-only) nor "full"
         (always top up) reproduces the MILP's own optimal partial-charge
-        amount exactly (m7.md's fourteenth finding) -- "greedy" undercounts
+        amount exactly -- "greedy" undercounts
         (false SoC shortfall) and "full" overcounts (pays for more energy
         than needed), so neither can match to float precision. The T1 LP
         solves the identical linear charging model the MILP itself uses
@@ -259,8 +258,7 @@ class TestGaMatchesProvenOptimum:
 class TestStationDuplication:
     """docs/01 sec 1.4: standard node-based MILP formulations forbid
     visiting the same node twice, but a route can legitimately need to
-    revisit the same physical charging station. Regression for the
-    twenty-first/station-duplication finding (m7.md): without
+    revisit the same physical charging station. Without
     `station_duplication_beta`, the un-duplicated MILP baseline reported
     an "optimum" for `c103C5` that the GA legitimately beat (2540.245 <
     3628.553) by revisiting station 6 -- a move the un-duplicated

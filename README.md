@@ -1,146 +1,179 @@
-# Energy-Constrained Dynamic Vehicle Routing for EV Fleets
-### GA → LP → Disruption Simulation → Rolling-Horizon Re-optimisation
+# Dynamic Electric Vehicle Routing
 
-A complete academic project package: problem definition, architecture, mathematical
-model, algorithm specifications, real-data pipeline, implementation plan, and
-experiment design.
+Route planning for electric delivery fleets, and re-planning while the vans are on the road.
 
----
+The system solves the **Dynamic Electric Vehicle Routing Problem with Time Windows and Partial
+Recharging**: which van serves which customer, in what order, where it stops to charge and for how
+long. When an order arrives late, a charger fails, a van breaks down or traffic builds up, it
+repairs the plan and re-optimises part of the fleet within seconds.
 
-## The 60-second version
+## Features
 
-You are building a **four-layer system**:
+- **Static planner:** a memetic genetic algorithm with an exact, compiled route evaluator that
+  places charging stops and checks time windows, load and battery together.
+- **Charging optimiser:** a linear program for partial recharging, and a mixed-integer version for
+  non-linear charging curves.
+- **Energy models:** constant rate, or physics-based with load, elevation, temperature and
+  regenerative braking.
+- **Disruption simulator:** reproducible days with new orders, cancellations, breakdowns, station
+  outages and traffic surges.
+- **Rolling-horizon re-planning:** five policies, from local repair to the whole fleet.
+- **Web dashboard:** live maps, vehicle itineraries and an event feed, with optional password login.
+- **Real city data:** instances built from OpenStreetMap, OSRM and Open Charge Map.
 
-| Layer | Job | Method | Decision type |
-|---|---|---|---|
-| **L1 Router** | Which vehicle serves whom, in what order, stopping at which stations | Memetic Genetic Algorithm | Combinatorial (discrete) |
-| **L2 Charger** | How much energy to buy at each station stop, and when | Linear Program | Continuous |
-| **L3 Chaos** | Breakdowns, new orders, station outages, traffic | Poisson discrete-event simulator | Stochastic |
-| **L4 Repair** | Fix the plan locally when chaos hits, under a 2-second budget | Rolling horizon + warm-started GA | Combinatorial (small) |
+## How it works
 
-The **key structural insight** that makes this a clean, defensible design:
-
-> Once a route sequence and its station stops are fixed, deciding *how much to charge
-> where* is a **Linear Program**. Sequencing is NP-hard; charging is not. So let the GA
-> own the discrete decisions and hand the continuous ones to an exact solver.
-
-This decomposition is what elevates the project above "we ran a GA on a VRP."
-
----
-
-## Read the docs in this order
-
-| # | Document | What it gives you |
-|---|---|---|
-| 01 | [Problem Definition & Scope](docs/01_problem_definition.md) | Correct academic naming, assumptions, what's in/out of scope, literature anchors |
-| 02 | [System Architecture](docs/02_system_architecture.md) | Component diagram, data flow, module contracts, interfaces |
-| 03 | [Mathematical Model](docs/03_mathematical_model.md) | Full notation, MILP master model, the LP sub-model, energy physics |
-| 04 | [Algorithm Design: GA + LP](docs/04_algorithm_design.md) | Chromosome encoding, operators, fitness, Split, LP integration, duals |
-| 05 | [Dynamic Layer](docs/05_dynamic_layer.md) | Event generation, state machine, freeze/commit horizon, repair scopes |
-| 06 | [Data & Real APIs](docs/06_data_and_apis.md) | Every free API, exact endpoints, quotas, self-hosting, caching strategy |
-| 07 | [Implementation Plan](docs/07_implementation_plan.md) | Repo layout, tech stack, 12-week schedule, risk register |
-| 08 | [Experiments & Evaluation](docs/08_experiments_evaluation.md) | KPIs, baselines, ablations, statistical tests, figure list, thesis chapter map |
-
-Reference code lives in [`code/`](code/) — an energy model, a working LP charging
-solver, and a script that pulls real charging stations from Open Charge Map.
-
----
-
-## Quickstart (day 1)
-
-```bash
-# 1. Environment
-python -m venv .venv && source .venv/bin/activate
-pip install -r code/requirements.txt
-
-# 2. Get free API keys (5 minutes, no credit card)
-#    - openrouteservice.org/dev/#/signup   -> ORS_API_KEY
-#    - openchargemap.org (My Apps)          -> OCM_API_KEY
-export ORS_API_KEY=...  OCM_API_KEY=...
-
-# 3. Pull real charging infrastructure for your city
-python code/ocm_fetch.py --lat 12.9716 --lon 77.5946 --radius 25 --out data/stations_blr.json
-
-# 4. Sanity-check the LP layer on a toy route
-python code/lp_charging.py --demo
+```mermaid
+flowchart LR
+    A[Instance<br/>customers, stations, travel times] --> B[Genetic algorithm<br/>routes and order]
+    B <--> C[Route evaluator<br/>charging stops, feasibility]
+    C --> D[Day plan]
+    D --> E[Simulator<br/>vans drive, disruptions occur]
+    E --> F[Direct repair]
+    F --> G[Re-optimise the affected scope]
+    G --> E
 ```
 
----
+Stops already made or committed are frozen; only the rest of a route can change. A re-plan is kept
+only if it beats the direct repair by more than the cost of changing the plan.
 
-## Run it
-
-```bash
-pip install -e ".[dev,data,api]" && npm --prefix frontend ci
-
-scripts/demo.sh start    # dashboard on http://127.0.0.1:8702
-scripts/demo.sh share    # the same on a public ngrok URL, behind a password
-scripts/demo.sh stop
-
-make check                      # Python tests and lint
-npm --prefix frontend test      # dashboard logic
-python scripts/run_e4.py --config configs/experiment/e4_dynamic.yaml   # E2 to E5 alike
-```
-
-`share` prints the password: `EVRP_PASSWORD` if set, else one it generates and
-keeps in `.demo/password`. Setting `EVRP_PASSWORD` protects `start` as well.
-Benchmark and city instances (`data/instances/`) are not in git; tests that
-need a missing one are skipped.
-
----
-
-## Three things that will make examiners take this seriously
-
-1. **Elastic LP for graded infeasibility.** Don't let the LP return
-   "infeasible" — add slack variables so it returns *how badly* infeasible.
-   A GA fed a binary feasible/infeasible signal is blind; one fed a continuous
-   violation measure has a gradient to climb. (§04.6)
-
-2. **LP dual prices steer the GA.** The shadow price on each state-of-charge
-   constraint tells you the marginal value of a kWh at that point in the route.
-   Use it to decide *where* to insert a charging station instead of guessing.
-   This is a genuine, publishable contribution for a GA paper. (§04.7)
-
-3. **Plan stability as a first-class objective.** In dynamic routing, a plan that
-   is 3% cheaper but reassigns 40% of customers is operationally worthless.
-   Measure and penalise churn. Most student projects miss this entirely. (§05.6, §08.3)
-
-4. **Get the nonlinear charging model right.** There is a widely-repeated argument that
-   the concave CC-CV curve stays an LP. It doesn't — charging duration is a *difference*
-   of convex functions, and any inequality-only formulation is exploitable. §03.5
-   explains the trap and gives the correct SOS2 formulation, which costs about 6 binaries
-   per charging stop and solves in ~20 ms. Knowing this and saying so is worth more than
-   quietly getting it wrong.
-
----
-
-## What's already built and tested in `code/`
-
-| File | Status |
+| Policy | What is re-planned after a disruption |
 |---|---|
-| `lp_charging.py` | **Working.** Elastic LP with duals, exact SOS2 MILP for CC-CV charging, time-of-use fixed-point iteration. Run `--demo`. Measured: 3.5 ms (LP) / 21 ms (MILP) on a 21-node route. |
-| `energy_model.py` | **Working.** Constant-rate and physics models, payload linearisation, regen power cap, calibration helper. |
-| `ocm_fetch.py` | **Working.** Open Charge Map pull with filtering, imputation, and provenance metadata. Needs a free API key. |
+| P0 | Nothing beyond the direct repair |
+| P1 | The affected van |
+| P2 | The affected van and its two nearest neighbours |
+| P3 | All vans within 5 km |
+| P4 | The whole fleet |
 
-Everything else — GA, simulator, rolling horizon — is specified in the docs and is yours
-to write. That is deliberate: those are the parts that constitute your contribution.
+## Results
 
----
+| Experiment | Finding |
+|---|---|
+| Static benchmark, 36 small instances | Best-known distance reached on 34, with every one of 30 seeds |
+| Static benchmark, 47 large test instances | 7.31 vans on average against 7.34 published; 1.7% mean distance gap on the 29 instances where every seed used the published number of vans |
+| Re-planning after disruptions | P2 costs 1.3% less than direct repair, about the same as P4, and responds in 0.9 s instead of 13 s |
+| Linear program for charging | No measurable gain over a greedy rule that also charges in idle time, at uniform energy prices |
+| Energy model | Matters for small batteries: ignoring temperature brings about 40% of 5 kWh vans home below their reserve |
 
-## On the GA-vs-ALNS question
+Published fleet sizes are from Keskin and Çatay (2016). The re-planning results come from one
+100-customer Bengaluru instance with two battery sizes. Methods, statistics and limitations are in
+[docs/10_results.md](docs/10_results.md).
 
-You're right that ALNS is the stronger method for E-VRP, and your examiners may
-say so. Two moves protect you:
+## Installation
 
-- **Frame it honestly in the thesis.** State that ALNS/HGS dominates the recent
-  literature, cite it, and position the GA as the study subject — the research
-  question is *"can a population-based method be made competitive when paired with
-  an exact continuous sub-solver and a stability-aware rolling horizon?"* not
-  *"is GA the best?"*
-- **Build a memetic GA, not a textbook GA.** A plain GA on VRP is genuinely weak.
-  Add local search (2-opt*, Or-opt, relocate) inside the evaluation loop and a
-  diversity-preserving selection scheme, and you land within a few percent of
-  best-known on Schneider's benchmarks. §04 specifies exactly this.
+Requires Python 3.11 or later, and Node.js 22 for the dashboard.
 
-If you have spare time in week 10, implementing a bare-bones ALNS as a *baseline*
-(not a replacement) turns a weakness into a strength: you can then report
-"our memetic GA is within X% of ALNS at Y% of the runtime."
+```bash
+git clone https://github.com/dipankarchettri/ECD-TSP.git
+cd ECD-TSP
+python -m venv .venv && source .venv/bin/activate
+pip install -e ".[dev,data,api]"
+npm --prefix frontend ci
+```
+
+### Data
+
+Instances are not stored in the repository.
+
+**Benchmark:** download the
+[E-VRPTW instances](https://data.mendeley.com/datasets/h3mrm5dhxw/1) of Schneider, Stenger and
+Goeke and put the `.txt` files in `data/instances/benchmark/schneider/`. The experiments also read
+the best-known values from `data/instances/benchmark/best_known.yaml`, which is not included.
+
+**Bengaluru:** needs Docker, `osmium`, `wget` and a free
+[Open Charge Map](https://openchargemap.org) API key.
+
+```bash
+BBOX="77.35,12.75,77.85,13.20" scripts/setup_osrm.sh    # road network and routing server
+scripts/fetch_dem.sh                                    # elevation
+export OCM_API_KEY=...
+python scripts/build_instance.py configs/bengaluru.yaml
+python scripts/make_battery_variant.py \
+    --base data/instances/bengaluru_n100_seed42.json --capacity-kwh 5 --suffix cap5
+```
+
+## Usage
+
+### Dashboard
+
+```bash
+scripts/demo.sh start     # http://127.0.0.1:8702
+scripts/demo.sh status
+scripts/demo.sh stop
+```
+
+It needs at least one city instance. Set `EVRP_PASSWORD` to require a login. `scripts/demo.sh share`
+opens a public ngrok address, always behind a password, which it prints.
+
+### Experiments
+
+Each experiment has a script and a YAML configuration. Runs can be interrupted and resumed, and
+write to `results/`.
+
+```bash
+python scripts/run_e2.py --config configs/experiment/e2_static.yaml         # static benchmark
+python scripts/run_e3.py --config configs/experiment/e3_charging.yaml       # charging rules
+python scripts/run_e4.py --config configs/experiment/e4_dynamic.yaml        # re-planning policies
+python scripts/run_e5.py --config configs/experiment/e5_energy_model.yaml   # energy models
+```
+
+Time budgets are wall-clock, so set `workers` in the configuration to no more than the number of
+idle cores. E2 takes about 6.5 hours on 5 cores.
+
+## Tests
+
+```bash
+make check                       # Python tests and lint
+npm --prefix frontend test       # dashboard tests
+```
+
+Tests whose instance files are missing are skipped.
+
+## Project structure
+
+```
+src/evrp/
+  ga/          genetic algorithm, local search, fleet reduction
+  optimise/    route evaluator, Split, charging LP, exact MILP
+  dynamic/     events, simulator, re-planning policies, run checks
+  model/       energy, charging and tariff models
+  data/        benchmark parsers, map and charger data
+  analysis/    independent solution checker, statistics
+api/           FastAPI server and live simulation stream
+frontend/      React dashboard
+configs/       all parameters and experiment settings
+scripts/       data preparation, experiments, demo launcher
+docs/          design and results
+tests/         Python test suite
+```
+
+## Documentation
+
+| Document | Contents |
+|---|---|
+| [Problem definition](docs/01_problem_definition.md) | Scope, assumptions, related work |
+| [System architecture](docs/02_system_architecture.md) | Components, data flow, interfaces |
+| [Mathematical model](docs/03_mathematical_model.md) | MILP, charging LP, energy physics |
+| [Algorithm design](docs/04_algorithm_design.md) | Encoding, operators, Split, local search |
+| [Dynamic layer](docs/05_dynamic_layer.md) | Events, frozen stops, re-planning, checks |
+| [Data and APIs](docs/06_data_and_apis.md) | Sources and instance building |
+| [Experiments](docs/08_experiments_evaluation.md) | Measures, design, statistics |
+| [Results](docs/10_results.md) | Current results and limitations |
+
+## Limitations
+
+- P2 to P4 move customers between vans first and then optimise each van separately. This is not a
+  joint optimum over all vans.
+- Queues at charging stations are not simulated.
+- Energy use comes from published vehicle parameters, not from measured consumption.
+- Single depot and identical vehicles only.
+
+## References
+
+- M. Schneider, A. Stenger, D. Goeke (2014). The electric vehicle-routing problem with time windows
+  and recharging stations. *Transportation Science* 48(4), 500-520.
+- M. Keskin, B. Çatay (2016). Partial recharge strategies for the electric vehicle routing problem
+  with time windows. *Transportation Research Part C* 65, 111-127.
+
+Benchmark solutions can be cross-checked with the verifier in `tools/evrptw-verifier`, which has its
+own licence.

@@ -4,7 +4,7 @@
 # in one interactive session (same situation RQ1 and the M7 gate faced).
 # Scoped pilot instead: one instance per Schneider family (C/R/RC), chosen
 # from the 10 large instances with a best-known reference now populated
-# in data/instances/benchmark/best_known.yaml (see m7.md) -- otherwise
+# in data/instances/benchmark/best_known.yaml -- otherwise
 # "gap to best-known" has nothing to report against.
 #
 # Base parameters copied from configs/ga.yaml; M6 features (local search,
@@ -33,8 +33,7 @@ nn_seed_fraction: 0.25
 # actually reports. All three M6 features were tried here (both with
 # penalty_adapt_interval=100 and, after the thirty-first finding, =10)
 # and neither variant beat this simpler config on any of the three
-# pilot instances -- see m7.md's thirtieth/thirty-first findings and
-# results/e2_static_results.md's three-way comparison table. The
+# pilot instances -- see results/e2_static_results.md's three-way comparison table. The
 # relaxed-mode Split performance bug (twenty-ninth/thirtieth findings)
 # and the dead adaptive-penalty interval (thirty-first finding) are
 # both real, confirmed, fixed bugs -- but fixing them did not make the
@@ -67,6 +66,6 @@ omega_max: 10000.0
 # confirmed directly: `diag['adapt_events']` was empty across every run
 # in the M8 pilot's full-M6-feature-set config. The entire "adaptive"
 # part of adaptive penalties was silently dead weight, stuck at its
-# static initial weights for the whole run (m7.md's thirty-first
-# finding). Lowered to 10 here so it actually adapts at this scale.
+# static initial weights for the whole run. Lowered to 10 here so it
+# actually adapts at this scale.
 penalty_adapt_interval: 10

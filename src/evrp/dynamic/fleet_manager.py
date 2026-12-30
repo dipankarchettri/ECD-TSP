@@ -1,5 +1,5 @@
 """Fleet state manager — the executed/committed/planned invariants
-(.claude/rules/dynamic.md, docs/02 sec 2.6).
+(docs/02 sec 2.6).
 
 Invariants 1 and 2 are checked by `assert_invariants`, invariant 3 (SoC
 bounds on the executed prefix) on the finished run by

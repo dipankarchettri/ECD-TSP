@@ -1,4 +1,4 @@
-"""dod=0 static-equivalence gate (.claude/rules/dynamic.md, docs/05 sec 5.7).
+"""dod=0 static-equivalence gate (docs/05 sec 5.7).
 
 "With all disruption rates set to zero, the dynamic run must reproduce the
 static solution exactly. ... If it fails, the bug is in the state manager,

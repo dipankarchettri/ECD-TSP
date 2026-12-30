@@ -118,8 +118,8 @@ class Instance:
         multiplies by this to get a dwell in the same unit as the duration
         matrix. Real (SI) instances declare 3600.0 in their metadata. The
         default 1.0 is the benchmark convention: Schneider's refuelling rate
-        is already expressed in its own dimensionless time units (m7.md's
-        sixth finding), so benchmark results are unchanged by this factor.
+        is already expressed in its own dimensionless time units, so
+        benchmark results are unchanged by this factor.
         """
         return float(self.metadata.get("time_units_per_hour", 1.0))
 

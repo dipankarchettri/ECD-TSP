@@ -40,7 +40,7 @@ def _load_instance(path: Path):
     a 5-tuple (...+ diagnostics) since local search/biased fitness/
     adaptive penalties were added -- this script would have crashed on
     the very first call. Both fixed together while resurrecting it for
-    M8 (see m7.md).
+    M8.
     """
     if path.suffix == ".txt":
         return parse_schneider(path)
@@ -151,8 +151,7 @@ def main() -> int:
         # SoC violations were previously ignored entirely here -- a route
         # with a real energy shortfall would have been reported feasible
         # as long as TW/capacity were clean, the same "tier-agnostic
-        # feasibility" gap fixed elsewhere in the GA engine this session
-        # (m7.md).
+        # feasibility" gap fixed elsewhere in the GA engine this session.
         total_soc_violation += result.violations["soc"]
         total_charging_cost += result.cost.battery
         if result.feasible:
