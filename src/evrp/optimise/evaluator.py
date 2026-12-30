@@ -122,8 +122,8 @@ def energy_to_next_charge_stop(
     home_reserve_kwh: float = 0.0,
 ) -> float:
     """Energy needed from position `pos` (a station just arrived at) until
-    the NEXT station or the depot, whichever comes first; at the depot
-    `home_reserve_kwh` has to be left over.
+    the NEXT station or the end of the route, whichever comes first; at the
+    depot `home_reserve_kwh` has to be left over.
 
     The "greedy" charge policy means "charge only what's needed" -- but
     what's needed to do WHAT? Charging only enough for the immediate next
@@ -162,9 +162,11 @@ def energy_to_next_charge_stop(
             payload_kg, temp_c,
         )
         peak = max(peak, total + (home_reserve_kwh if curr == 0 else 0.0))
-        if curr == 0 or curr in stations:
+        if curr in stations:
             break
-        payload_kg += instance.customers_by_id(curr).demand_kg
+        # Between two trips a vehicle unloads but does not charge.
+        payload_kg = (
+            payload_kg + instance.customers_by_id(curr).demand_kg if curr else 0.0)
     return peak
 
 
@@ -177,11 +179,14 @@ def _idle_until(
     stop follows (extra charge would be wasted) or no wait lies in between."""
     drive, earliest, latest = 0.0, -np.inf, np.inf
     for a, b in pairwise(route_nodes[pos:]):
-        if b == 0:
-            return -np.inf
         if b in stations:
             return min(latest, earliest - drive)
         leg = float(instance.duration_s[a, b])
+        if b == 0:  # between two trips, or the end
+            latest = min(latest, instance.depot.tw_end_s - drive - leg)
+            earliest += leg
+            drive += leg
+            continue
         c = instance.customers_by_id(b)
         latest = min(latest, c.tw_end - drive - leg)
         earliest = max(earliest + leg, c.tw_start) + c.service_time_s

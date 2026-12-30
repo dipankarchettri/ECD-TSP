@@ -15,6 +15,7 @@ under the true conditions, and only that cost decides.
 from __future__ import annotations
 
 import dataclasses
+import itertools
 from collections.abc import Iterable
 
 import numpy as np
@@ -69,7 +70,7 @@ class Planner:
         self._starts: dict[int, PlanStart] = {}
         self._base = build_problem(
             instance, vehicle, energy_model, 0.0, config.objective)
-        self._work = make_work(self.n_customers)
+        self._work = make_work(2 * self.n_customers)  # room for depot stops
         self._problems: dict[tuple[int, bool], Problem] = {}
 
     # ------------------------------------------------------------------ #
@@ -107,6 +108,26 @@ class Planner:
 
     def customers(self, tail: Iterable[int]) -> list[int]:
         return [n for n in tail if 0 < n <= self.n_customers]
+
+    def stops(self, vid: int, tail: Iterable[int]) -> list[int]:
+        """The customers of `tail` in order, and 0 wherever the van has to
+        unload at the depot in between. Depot stops it can do without go."""
+        trips: list[list[int]] = [[]]
+        for n in tail:
+            if n == 0:
+                trips.append([])
+            elif n <= self.n_customers:
+                trips[-1].append(n)
+        out: list[int] = []
+        aboard = self.start(vid).payload_kg
+        for k, trip in enumerate(trips):
+            load = sum(self.instance.customers_by_id(n).demand_kg for n in trip)
+            if k and trip and aboard + load > self.vehicle.payload_max_kg + TOL:
+                out.append(0)
+                aboard = 0.0
+            out += trip
+            aboard += load
+        return out
 
     # ------------------------------------------------------------------ #
     # Cost
@@ -259,6 +280,7 @@ class Planner:
     def best_tail(self, vid: int, seq: list[int]) -> list[int]:
         """Cheapest known way to serve `seq` in order. It may be late, or not
         drivable at all when nothing is; `rank` tells."""
+        seq = self.stops(vid, seq)
         if not seq:
             return self.way_home(vid)
         options = [self.tails(vid, [seq], late)[0] for late in (False, True)]
@@ -275,14 +297,19 @@ class Planner:
         """Cheapest place for `cid` in one vehicle's remaining route: (extra
         cost, new tail). Nobody may be served later than their window because
         of it, unless `must`: a promise already made is kept late rather than
-        dropped. None if it does not fit."""
-        seq = self.customers(tail)
+        dropped. If the load is too much, the van may unload at the depot right
+        before or after `cid`. None if it does not fit."""
+        seq = self.stops(vid, tail)
         before = self.evaluate(vid, tail)
         base = self._price(vid, tail, before)
-        seqs = [[*seq[:k], cid, *seq[k:]] for k in range(len(seq) + 1)]
+        cuts = [(seq[:k], seq[k:]) for k in range(len(seq) + 1)]
+        plain = [[*a, cid, *b] for a, b in cuts]
+        unloading = [
+            s for a, b in cuts for s in ([*a, 0, cid, *b], [*a, cid, 0, *b])
+            if s == self.stops(vid, s)]  # only where the load asks for it
         best = None
-        for late_allowed in (False, True):
-            if late_allowed and (best or not (must or before.cost.penalty_tw > 0.0)):
+        for late_allowed, seqs in itertools.product((False, True), (plain, unloading)):
+            if best or late_allowed and not (must or before.cost.penalty_tw > 0.0):
                 break
             for new in self.tails(vid, seqs, late_allowed):
                 if new is None:

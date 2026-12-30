@@ -145,10 +145,11 @@ def test_a_station_exactly_within_reach_can_be_planned():
 
 def test_joint_replan_serves_an_order_the_direct_response_turns_down():
     """Van 0 is full and van 1 is due elsewhere first, so the order fits only
-    if van 1 takes over one of van 0's customers."""
+    if van 1 takes over one of van 0's customers. Unloading in between would
+    make van 0 late."""
     inst, model = _world(
         [(0, 0), (10, 0), (10, 1), (10, 2), (-10, 0)],
-        {3: (0.0, 14.0), 4: (0.0, 11.0)}, payload=2.0)
+        {1: (0.0, 32.5), 2: (0.0, 32.5), 3: (0.0, 14.0), 4: (0.0, 11.0)}, payload=2.0)
     rejected = {}
     for solver in ("decomposed", "joint"):
         run = _Run(inst, model, [[0, 1, 2, 0], [0, 4, 0]], policy="P4",

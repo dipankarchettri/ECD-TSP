@@ -12,7 +12,9 @@ The search is elastic. Lateness is priced instead of forbidden, and a customer
 may stay out at the price given for them, so there is always a current plan
 to improve on. Its view of the day is approximate in two ways: travel times
 are those expected from when the current plan reaches each place, and lateness
-caused by charging is not seen. The plans it returns are therefore only
+caused by charging is not seen. A van may unload at the depot and go out
+again; that stop is tried only right before or after an order whose load does
+not fit otherwise. The plans it returns are therefore only
 candidates: the caller costs them with `Planner.rank`.
 
 `improve_plan` is the whole search; `evrp.dynamic.reoptimise` uses it from the
@@ -52,20 +54,21 @@ def _late_bound(p, seq, m, omega):
     """(lower bound on the route's cost with lateness priced, exact cost if no
     charge is needed, lateness without charging stops). Both costs are INF
     when the load does not fit."""
-    load = dist = used = peak = late = 0.0
+    dist = used = peak = late = 0.0
+    load = p.load_start
     depart = p.tw_start[0]
-    prev = 0
+    prev = p.origin
     for t in range(m + 1):
         c = seq[t] if t < m else 0
         e = p.a_kwh[prev, c] + p.b_kwh[prev, c] * load
         if e < 0.0:
             e = -min(-e * p.regen_factor, p.regen_cap_kwh[prev, c])
         used += e + p.aux_kwh[prev, c]
-        peak = max(peak, used + (p.home_reserve if t == m else 0.0))
+        peak = max(peak, used + (p.home_reserve if c == 0 else 0.0))
         dist += p.dist[prev, c]
         start = max(depart + p.dur[prev, c], p.tw_start[c] if t < m else 0.0)
         late += max(0.0, start - p.tw_end[c])
-        load += p.demand[c]
+        load = load + p.demand[c] if c else 0.0
         if load > p.payload_max + EPS:
             return INF, INF, INF
         depart = start + p.service[c]
@@ -105,9 +108,45 @@ def _price(strict, late, w, key, val, r, seq, m, omega, empty):
 
 
 @njit(cache=True)
-def _remove_strings(routes, length, cost, where, nbrs, mean_removed, max_string,
+def _without_spare_depots(p, seq, m):
+    """Drop, in place, depot stops the load does not ask for. Returns the new
+    length. What is left never begins (unless loaded), ends or repeats one."""
+    load, n = p.load_start, 0
+    for t in range(m):
+        c = seq[t]
+        if c == 0:
+            trip, k = 0.0, t + 1
+            while k < m and seq[k] != 0:
+                trip += p.demand[seq[k]]
+                k += 1
+            if load + trip <= p.payload_max + EPS:
+                continue
+            load = 0.0
+        load += p.demand[c]
+        seq[n] = c
+        n += 1
+    return n
+
+
+@njit(cache=True)
+def _place(src, m, pos, c, how, out):
+    """src with c before position pos, and the depot right before c (how 1) or
+    right after it (how 2). Returns the new length."""
+    m = _with_insertion(src, m, pos, c, -1, -1, out)
+    if how == 0:
+        return m
+    at = pos if how == 1 else pos + 1
+    for t in range(m, at, -1):
+        out[t] = out[t - 1]
+    out[at] = 0
+    return m + 1
+
+
+@njit(cache=True)
+def _remove_strings(strict, routes, length, cost, where, nbrs, mean_removed, max_string,
                     pool, n_pool, touched):
-    """Take strings of customers out of the routes around a random customer."""
+    """Take strings of customers out of the routes around a random customer.
+    Depot stops in between go with them, or stay if the load asks for them."""
     n_in = int(length.sum())
     if n_in == 0:
         return n_pool
@@ -119,7 +158,8 @@ def _remove_strings(routes, length, cost, where, nbrs, mean_removed, max_string,
     seed = -1
     for r in range(len(length)):
         if k < length[r]:
-            seed = routes[r, k]
+            # A depot stop is always followed by a customer.
+            seed = routes[r, k] if routes[r, k] else routes[r, k + 1]
             break
         k -= length[r]
     done = 0
@@ -137,12 +177,13 @@ def _remove_strings(routes, length, cost, where, nbrs, mean_removed, max_string,
             at += 1
         lo = np.random.randint(max(0, at - size + 1), min(at, m - size) + 1)
         for t in range(lo, lo + size):
-            pool[n_pool] = routes[r, t]
-            where[routes[r, t]] = -1
-            n_pool += 1
+            if routes[r, t]:
+                pool[n_pool] = routes[r, t]
+                where[routes[r, t]] = -1
+                n_pool += 1
         for t in range(lo + size, m):
             routes[r, t - size] = routes[r, t]
-        length[r] = m - size
+        length[r] = _without_spare_depots(strict[r], routes[r], m - size)
         touched[r] = True
         done += 1
     return n_pool
@@ -174,45 +215,51 @@ def _insert_all(strict, late, w, key, val, routes, length, cost, where, pool,
     """Put the pool back, each at the cheapest place. Those for whom staying
     out is cheaper are kept in pool[:returned]."""
     n_r = len(length)
-    tmp = np.zeros(routes.shape[1] + 2, np.int64)
-    n_pos = int(length.sum()) + n_pool + n_r + 1
+    tmp = np.zeros(routes.shape[1] + 3, np.int64)
+    n_pos = 2 * (int(length.sum()) + 2 * n_pool + n_r + 1)
     try_bound = np.zeros(n_pos)
     try_late = np.zeros(n_pos)
     try_r, try_pos = np.zeros(n_pos, np.int64), np.zeros(n_pos, np.int64)
+    try_how = np.zeros(n_pos, np.int64)
     n_out = 0
     for i in range(n_pool):
         c = pool[i]
-        best, b_r, b_pos = leave_out[c], -1, -1
+        best, b_r, b_pos, b_how = leave_out[c], -1, -1, 0
         n_try = 0
         for r in range(n_r):
             for pos in range(length[r] + 1):
                 if np.random.random() < BLINK:
                     continue
-                m = _with_insertion(routes[r], length[r], pos, c, -1, -1, tmp)
-                bound, exact, lateness = _late_bound(strict[r], tmp, m, omega[r])
-                if bound - cost[r] >= best:
-                    continue
-                if exact < INF:
-                    best, b_r, b_pos = exact - cost[r], r, pos
-                else:
-                    try_bound[n_try] = bound - cost[r]
-                    try_late[n_try] = lateness
-                    try_r[n_try], try_pos[n_try] = r, pos
-                    n_try += 1
+                for how in range(3):
+                    if how == 2 and pos == length[r]:
+                        continue  # the route ends there anyway
+                    m = _place(routes[r], length[r], pos, c, how, tmp)
+                    bound, exact, lateness = _late_bound(strict[r], tmp, m, omega[r])
+                    if bound - cost[r] < best:
+                        if exact < INF:
+                            best, b_r, b_pos, b_how = exact - cost[r], r, pos, how
+                        else:
+                            try_bound[n_try] = bound - cost[r]
+                            try_late[n_try] = lateness
+                            try_r[n_try], try_pos[n_try] = r, pos
+                            try_how[n_try] = how
+                            n_try += 1
+                    if how == 0 and lateness < INF:
+                        break  # the load fits, no need to unload
         for k in np.argsort(try_bound[:n_try]):
             if try_bound[k] >= best:
                 break
-            r, pos = try_r[k], try_pos[k]
-            m = _with_insertion(routes[r], length[r], pos, c, -1, -1, tmp)
+            r, pos, how = try_r[k], try_pos[k], try_how[k]
+            m = _place(routes[r], length[r], pos, c, how, tmp)
             exact = _exact(strict, late, w, key, val, r, tmp, m, omega,
                            try_late[k], cost[r] + best)
             if exact - cost[r] < best:
-                best, b_r, b_pos = exact - cost[r], r, pos
+                best, b_r, b_pos, b_how = exact - cost[r], r, pos, how
         if b_r < 0:
             pool[n_out] = c
             n_out += 1
             continue
-        m = _with_insertion(routes[b_r], length[b_r], b_pos, c, -1, -1, tmp)
+        m = _place(routes[b_r], length[b_r], b_pos, c, b_how, tmp)
         routes[b_r, :m] = tmp[:m]
         length[b_r] = m
         cost[b_r] += best
@@ -252,7 +299,7 @@ def _run(strict, late, w, key, val, cur, best, new, nbrs, omega, empty,
         pool[:n_pool] = out[1 : n_pool + 1]
         touched[:] = False
         n_pool = _remove_strings(
-            routes, length, cost, where, nbrs, mean_removed, max_string, pool,
+            strict, routes, length, cost, where, nbrs, mean_removed, max_string, pool,
             n_pool, touched)
         for r in range(n_r):
             if touched[r]:
@@ -318,13 +365,14 @@ def expected_durations(planner: Planner, vid: int, plan: Plan) -> np.ndarray | N
 
 def _solution(plan: Plan, vids: list[int], planner: Planner):
     n = planner.n_customers
-    routes = np.zeros((len(vids), n + 1), np.int64)
+    routes = np.zeros((len(vids), 2 * n + 2), np.int64)  # with depot stops
     length = np.zeros(len(vids), np.int64)
     where = np.full(n + 1, -1, np.int64)
     for r, vid in enumerate(vids):
-        seq = planner.customers(plan.tails[vid])
+        seq = planner.stops(vid, plan.tails[vid])
         routes[r, : len(seq)], length[r] = seq, len(seq)
         where[seq] = r
+    where[0] = -1
     out = np.zeros(n + 2, np.int64)
     out[0] = len(plan.left_out)
     out[1 : len(plan.left_out) + 1] = plan.left_out
@@ -400,6 +448,7 @@ def improve_plan(
             broken = np.flatnonzero(~np.isfinite(cur[2]))
             for r in broken:
                 freed = cur[0][r, : cur[1][r]]
+                freed = freed[freed > 0]
                 n_out = cur[4][0]
                 cur[4][n_out + 1 : n_out + 1 + len(freed)] = freed
                 cur[4][0] += len(freed)

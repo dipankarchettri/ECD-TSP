@@ -107,7 +107,7 @@ def _repair(planner: Planner, vid: int) -> set[int]:
 
     def best() -> tuple[tuple[bool, float], list[int]]:
         tail = planner.start(vid).tail
-        options = [tail, planner.best_tail(vid, planner.customers(tail))]
+        options = [tail, planner.best_tail(vid, planner.stops(vid, tail))]
         return min((planner.rank(vid, t), t) for t in options)
 
     before = list(vs.planned)
@@ -137,13 +137,13 @@ def _repair(planner: Planner, vid: int) -> set[int]:
     # the one that helps most first, until the rest can be driven.
     dropped: list[int] = []
     while planner.runs_dry(vid, tail):
-        seq = planner.customers(tail)
+        seq = planner.stops(vid, tail)
         if not seq:
             state.stranded.append(vid)
             tail = []
             break
         without = [
-            (planner.cost(vid, t), c, t) for c in seq
+            (planner.cost(vid, t), c, t) for c in planner.customers(seq)
             for t in [planner.best_tail(vid, [x for x in seq if x != c])]]
         _cost, c, tail = min(without)
         dropped.append(c)
@@ -181,7 +181,7 @@ def _respond(event: Event, planner: Planner) -> _Response:
             return _Response(set())
         planner.forget(vid)
         kept = planner.start(vid).tail
-        fresh = planner.best_tail(vid, planner.customers(kept))
+        fresh = planner.best_tail(vid, planner.stops(vid, kept))
         planner.install(vid, min((kept, fresh), key=lambda t: planner.rank(vid, t)))
         return _Response({vid})
 
@@ -261,7 +261,7 @@ def rebalance(
                 if time.perf_counter() >= deadline:
                     return tails
                 rest = planner.best_tail(
-                    home, [c for c in planner.customers(tails[home]) if c != cid])
+                    home, [c for c in planner.stops(home, tails[home]) if c != cid])
                 if planner.runs_dry(home, rest):
                     continue
                 gain = planner.cost(home, tails[home]) - planner.cost(home, rest)
@@ -285,8 +285,8 @@ def _resolve_sequence(
     """GA re-solve of one vehicle's own customers, warm-started from `tail`.
     Returns (tail, generations, evaluations); never worse than `tail`."""
     seq = planner.customers(tail)
-    if len(seq) < 2:
-        return tail, 0, 0
+    if len(seq) < 2 or 0 in planner.stops(vid, tail):
+        return tail, 0, 0  # `run_ga` with one van knows a single trip only
     # Someone already bound to be late may be served as late as now, not later.
     res = planner.evaluate(vid, tail)
     late = {n: a + TOL for n, a in zip(tail, res.arrival_s[1:], strict=True)}

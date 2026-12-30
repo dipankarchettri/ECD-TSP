@@ -108,6 +108,7 @@ def run_day(path: str, level: str, seed: int, cfg: dict) -> list[dict]:
                     continue
                 row = {**key, "day": day_kind, "policy": name, "error": None}
                 dyn = base.model_copy(update=dict(
+                    wait_first=policy.get("wait_first", base.wait_first),
                     replan_solver=policy.get("solver", "joint"),
                     policy_budget_s={
                         **base.policy_budget_s,
@@ -136,6 +137,10 @@ def run_day(path: str, level: str, seed: int, cfg: dict) -> list[dict]:
                 events, held_out, [routes, driven[0][1]], cfg["hindsight_seconds"],
                 "hindsight")
             row |= found
+            # It starts from this very day, so it can only be cheaper. Kept, not
+            # dropped: such a day is a bug to be understood.
+            if found["cost"] > driven[0][0] + 0.01:
+                row["warning"] = f"dearer than a policy: {found['cost']:.1f}"
         except Exception as exc:
             row["error"] = f"{type(exc).__name__}: {exc}"
         rows.append(row)
@@ -167,9 +172,10 @@ def main() -> None:
             f.write("".join(json.dumps(r) + "\n" for r in new))
             f.flush()
             for r in new:
-                if r.get("error"):
+                trouble = r.get("error") or r.get("warning")
+                if trouble:
                     print("PROBLEM", r["instance"], r["intensity"], r["seed"],
-                          r["day"], r["policy"], r["error"], flush=True)
+                          r["day"], r["policy"], trouble, flush=True)
             rate = (time.perf_counter() - start) / i
             print(f"{i}/{len(todo)}, {rate * (len(todo) - i) / 3600:.1f} h left",
                   flush=True)

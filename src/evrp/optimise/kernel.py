@@ -73,6 +73,8 @@ class Problem(NamedTuple):
     w_time: float
     w_battery: float
     c_vehicle: float
+    origin: int  # row routes leave from: 0, or one of its own (anchored)
+    load_start: float  # on board when leaving it
     symmetric: bool  # distances equal in both directions
     # For lower bounds. energy_floor: a detour over a station uses at least
     # this share of the direct arc's energy (1 where the triangle inequality
@@ -318,7 +320,7 @@ def build_problem(
             float(vehicle.payload_max_kg), float(soc_start), float(soc_range),
             float(home_reserve), n_c,
             objective.distance, objective.energy, objective.time, objective.battery,
-            float(c_vehicle),
+            float(c_vehicle), 0, 0.0,
             bool(np.allclose(instance.distance_m, instance.distance_m.T)),
             energy_floor, float(price[ids].min()) if ids else 0.0, per_distance,
             objective.battery * float(price[ids].min())
@@ -354,36 +356,38 @@ def anchored(
 ) -> Problem:
     """The same problem for one vehicle already on the road: routes leave from
     node `anchor` at `depart_s` with `soc_kwh` above the floor and
-    `payload_kg` on board, and still end at the depot. Node 0 therefore means
-    the anchor in row 0 and the depot in column 0; node ids do not change.
+    `payload_kg` on board, and still end at the depot. The start is an extra
+    last row of the matrices; node ids do not change. The depot may also come
+    up on the way (0 in a sequence): the vehicle unloads there and goes on.
 
     first_leg_s: travel time from the anchor to every node. tw_start, tw_end:
     windows by node, for closed stations and extended deadlines.
     """
-    def moved(m: np.ndarray, row: np.ndarray | None = None) -> np.ndarray:
-        m = m.copy()
-        m[0] = m[anchor] if row is None else row
-        return m
+    def with_start(m: np.ndarray, row: np.ndarray | None = None) -> np.ndarray:
+        return np.concatenate([m, m[anchor][None] if row is None else row[None]])
 
-    a_kwh = p.a_kwh + p.b_kwh * payload_kg
     empty = p.a_kwh + p.aux_kwh
     empty[:, 0] += p.home_reserve
-    cand = moved(p.cand)
+    cand = with_start(p.cand)
     reach = min(soc_kwh, p.soc_range)
     if station_ids and np.isfinite(p.soc_range):
         # What is within reach depends on the charge left, not a full battery.
         _fill_candidates(
-            p.dist[anchor : anchor + 1], p.dist, (a_kwh + p.aux_kwh)[
-                anchor : anchor + 1], empty, np.array(station_ids, np.int64),
-            float(reach), p.soc_range, cand[:1])
+            p.dist[anchor : anchor + 1], p.dist,
+            (p.a_kwh + p.b_kwh * payload_kg + p.aux_kwh)[anchor : anchor + 1],
+            empty, np.array(station_ids, np.int64), float(reach), p.soc_range,
+            cand[-1:])
     tw_start = tw_start.copy()
     tw_start[0] = depart_s
     return p._replace(
-        dist=moved(p.dist), dur=moved(p.dur, first_leg_s), a_kwh=moved(a_kwh),
-        b_kwh=moved(p.b_kwh), aux_kwh=moved(p.aux_kwh),
-        regen_cap_kwh=moved(p.regen_cap_kwh), tw_start=tw_start, tw_end=tw_end,
-        cand=cand, payload_max=p.payload_max - payload_kg, soc_start=float(reach),
-        symmetric=False,
+        dist=with_start(p.dist), dur=with_start(p.dur, first_leg_s),
+        a_kwh=with_start(p.a_kwh), b_kwh=with_start(p.b_kwh),
+        aux_kwh=with_start(p.aux_kwh), regen_cap_kwh=with_start(p.regen_cap_kwh),
+        tw_start=tw_start, tw_end=tw_end, cand=cand, soc_start=float(reach),
+        # Nothing is charged at the start; the DP looks its price up all the same.
+        time_per_kwh=np.append(p.time_per_kwh, 0.0),
+        price_per_kwh=np.append(p.price_per_kwh, 0.0),
+        origin=len(p.dist), load_start=float(payload_kg), symmetric=False,
     )
 
 
@@ -487,7 +491,7 @@ def _extend(
     route after each reachable customer and open labels at the next stations.
     Returns (new label count, last customer index closed directly)."""
     if label < 0:
-        frm, t0, tier = 0, 0, -1
+        frm, t0, tier = p.origin, 0, -1
         cost0, ready, soc = 0.0, p.tw_start[0], p.soc_start
         room, rate = 0.0, 0.0
     else:
@@ -508,7 +512,7 @@ def _extend(
         if t >= t0:
             c = seq[t]
             used += _energy(p, prev, c, w.load[t])
-            peak = max(peak, used)
+            peak = max(peak, used + (p.home_reserve if c == 0 else 0.0))
             if peak > budget:
                 break
             a = p.dur[prev, c]
@@ -663,14 +667,14 @@ def _close_from(p, w, t, label, g, h, cost, ready, soc):
 def _solve_from(p, w, seq, m, final_only, relaxed, omega_tw, ub=INF):
     """Cost of serving seq[0..j] for every j < m (only j = m-1 when
     `final_only`), into w.close_*. Returns the number of j examined."""
-    load = 0.0
+    load = p.load_start
     depart = p.tw_start[0]
-    prev = 0
+    prev = p.origin
     t_last = -1
-    w.load[0] = 0.0
+    w.load[0] = load
     for t in range(m):  # load and station-free time windows bound the segment
         c = seq[t]
-        load += p.demand[c]
+        load = load + p.demand[c] if c else 0.0  # the depot empties the van
         if load > p.payload_max + EPS:
             break
         start = max(depart + p.dur[prev, c], p.tw_start[c])

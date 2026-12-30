@@ -175,3 +175,8 @@ more than better re-planning.
   station was taken not to reach it when re-planned. Both hurt the search on
   5 kWh vans, not the validity of its plans. Results in docs/10 predate the
   fixes.
+* A first pilot was stopped after 11 days: hindsight came out dearer than the
+  policies on four of them. It planned one trip per van and turned down orders
+  the policies served on a second one. All searches can now plan a stop at the
+  depot in between (docs/05 sec 5.8), and hindsight is also started from the
+  cheapest day a policy drove. None of that pilot's figures are used.

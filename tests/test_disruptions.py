@@ -148,7 +148,10 @@ def test_new_order_nobody_can_serve_in_time_is_rejected_and_counted():
 
 
 def test_new_order_respects_the_load_already_on_board():
-    inst, model = _world([(0, 0), (10, 0), (20, 0), (30, 0), (21, 0)], payload=3.0)
+    # Whatever goes on a second trip would come too late.
+    inst, model = _world(
+        [(0, 0), (10, 0), (20, 0), (30, 0), (21, 0)],
+        dict.fromkeys((2, 3, 4), (0.0, 40.0)), payload=3.0)
     run = _Run(inst, model, [[0, 1, 2, 3, 0]])
     out = run.fire(EventType.NEW_REQUEST, 15.0, customer_id=4)  # 1 collected
     assert out.rejected == (4,)

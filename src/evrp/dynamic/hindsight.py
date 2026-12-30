@@ -112,8 +112,8 @@ def solve_hindsight(
     for routes in starts:
         tails = {vid: [0] for vid in range(n_vans)}
         for vid, route in enumerate(routes):
-            seq = [n for n in route if n in wanted]
-            if seq:
+            seq = [n for n in route[1:] if n == 0 or n in wanted]
+            if any(seq):
                 tails[vid] = planner.best_tail(vid, seq)
         served = {n for t in tails.values() for n in planner.customers(t)}
         plan, _n = improve_plan(

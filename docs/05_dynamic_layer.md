@@ -283,8 +283,10 @@ penalty. So a rejected re-plan can no longer leave a plan that ignores the event
 `SERVICE_OVERRUN` is not implemented.
 
 **Assumptions.** Orders are collections: load builds up along the route and is unloaded at the
-depot, so a vehicle on the road has only its remaining capacity. A vehicle back at the depot can
-be sent out again, with the charge it has. The fleet is the vehicles of the initial plan. The
+depot, so a vehicle on the road has only its remaining capacity. A vehicle can come back to the
+depot, unload and go out again with the charge it has. Such a stop is planned only right before
+or after an order whose load does not fit otherwise. The single-vehicle GA of the decomposed
+re-planning knows one trip only, so it leaves vehicles with a planned second trip as they are. The fleet is the vehicles of the initial plan. The
 charge at a stop that is already frozen no longer changes. Slower driving does not change a leg's
 energy use.
 
