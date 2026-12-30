@@ -25,7 +25,7 @@ def run_case(path: str, seed: int, cfg: dict) -> dict:
     from evrp.costs import load_costs
     from evrp.domain.entities import Instance
     from evrp.dynamic.engine import initial_plan
-    from evrp.dynamic.hindsight import known_day, solve_hindsight
+    from evrp.dynamic.hindsight import book_vans
     from evrp.dynamic.kpi import executed_cost
     from evrp.model.energy import ConstantRateModel
     from evrp.optimise.baselines.ortools_baseline import solve_without_charging
@@ -36,29 +36,33 @@ def run_case(path: str, seed: int, cfg: dict) -> dict:
     inst = costs.price_stations(Instance.from_json(ROOT / path))
     vehicle, model = inst.vehicles[0], ConstantRateModel(rate)
     ga = GAConfig(**cfg["ga"])
-    booked = costs.ga_config(ga, vans_booked=True)
+    unbooked = costs.ga_config(ga, vans_booked=False)
     dynamic = costs.dynamic_config(load_dynamic_config())
     with contextlib.redirect_stdout(io.StringIO()):
-        routes, held_out, _ = initial_plan(
-            inst, vehicle, model, costs.ga_config(ga, vans_booked=False), seed,
-            cfg["held_out_fraction"])
-        day = known_day(inst, [], held_out, dynamic)
-        state = solve_hindsight(
-            day, [routes], vehicle, model, booked, dynamic, cfg["polish_seconds"],
+        one_trip, held_out, _ = initial_plan(
+            inst, vehicle, model, unbooked, seed, cfg["held_out_fraction"])
+        routes, state = book_vans(
+            inst, one_trip, held_out, vehicle, model, unbooked, dynamic,
+            cfg["morning_lateness_per_hour"] / 3600.0, cfg["polish_seconds"],
             make_rng(seed, "polish"))
-    ours, kpi = executed_cost(state, inst, booked, dynamic)
+    ours, kpi = executed_cost(state, inst, unbooked, dynamic)
+    orders = sorted({c.id for c in inst.customers} - set(held_out))
     other = solve_without_charging(
-        inst, sorted(day.promised), vehicle, len(routes), costs.objective, rate,
+        inst, orders, vehicle, len(one_trip), costs.objective, rate,
+        costs.van_per_day, len(one_trip),
         cfg["ga"]["budget_seconds"] + cfg["polish_seconds"])
-    row = dict(instance=Path(path).stem, seed=seed, vans=len(routes), ours=ours.total,
+    row = dict(instance=Path(path).stem, seed=seed, ours=ours.total,
+               ours_vans=len(routes), one_trip_vans=len(one_trip),
                lateness=kpi["lateness"], charged_kwh=kpi["charged_kwh"], ortools=None)
     if other is not None:
         checked = [evaluate_route(r, inst, model, vehicle, {}) for r in other]
         served = sorted(n for r in other for n in r if n)
-        if not all(r.feasible for r in checked) or served != sorted(day.promised):
+        if not all(r.feasible for r in checked) or served != orders:
             raise AssertionError("OR-Tools' plan breaks a rule of the model")
-        row |= dict(ortools=sum(costs.objective.apply(r.cost) for r in checked),
-                    ortools_vans=len(other))
+        row |= dict(
+            ortools_vans=len(other),
+            ortools=sum(costs.objective.apply(r.cost) for r in checked)
+            + costs.van_per_day * len(other))
     return row
 
 

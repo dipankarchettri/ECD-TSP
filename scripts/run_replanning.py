@@ -56,7 +56,7 @@ def run_day(path: str, level: str, seed: int, cfg: dict) -> list[dict]:
     from evrp.domain.entities import Instance
     from evrp.dynamic.engine import day_events, initial_plan, run_dynamic
     from evrp.dynamic.events import DisruptionRates, Event, EventType
-    from evrp.dynamic.hindsight import known_day, solve_hindsight
+    from evrp.dynamic.hindsight import book_vans, known_day, solve_hindsight
     from evrp.dynamic.kpi import executed_cost
     from evrp.model.energy import ConstantRateModel
     from evrp.rng import make_rng
@@ -70,15 +70,10 @@ def run_day(path: str, level: str, seed: int, cfg: dict) -> list[dict]:
     base = costs.dynamic_config(load_dynamic_config(**cfg.get("dynamic", {})))
     key = dict(instance=Path(path).stem, intensity=level, seed=seed)
 
-    def hindsight(events, held_out, starts, budget, name, config=booked, dyn=base):
-        day = known_day(inst, events, held_out, base)
-        t0 = time.perf_counter()
-        state = solve_hindsight(
-            day, starts, vehicle, model, config, dyn, budget, make_rng(seed, name))
-        cost, kpi = executed_cost(state, day.instance, booked, base)
-        return [vs.executed for vs in state.vehicles.values()], dict(
-            cost=cost.total, **{f"cost_{k}": getattr(cost, k) for k in PARTS},
-            **kpi, wall_mean_s=time.perf_counter() - t0)
+    def figures(state, instance):
+        cost, kpi = executed_cost(state, instance, booked, base)
+        return dict(
+            cost=cost.total, **{f"cost_{k}": getattr(cost, k) for k in PARTS}, **kpi)
 
     rows: list[dict] = []
     with contextlib.redirect_stdout(io.StringIO()):
@@ -86,17 +81,18 @@ def run_day(path: str, level: str, seed: int, cfg: dict) -> list[dict]:
             inst, vehicle, model, costs.ga_config(ga, vans_booked=False), seed,
             cfg["held_out_fraction"])
         # Go on with the search the joint policies use, so that they do not win
-        # by finishing its work. It knows second trips, so fewer vans do. Only
-        # those are booked: spare ones would make reacting look free. Nobody
-        # is promised a visit that is late from the start.
-        strict = base.model_copy(update=dict(
-            lateness_weight=cfg["morning_lateness_per_hour"] / 3600.0))
-        routes, polished = hindsight(
-            [], held_out, [routes], cfg["polish_seconds"], "polish",
-            costs.ga_config(ga, vans_booked=False), strict)
-        routes = [r for r in routes if len(r) > 2]
+        # by finishing its work. Only the vans it needs are booked: spare ones
+        # would make reacting look free.
+        t0 = time.perf_counter()
+        routes, state = book_vans(
+            inst, routes, held_out, vehicle, model,
+            costs.ga_config(ga, vans_booked=False), base,
+            cfg["morning_lateness_per_hour"] / 3600.0, cfg["polish_seconds"],
+            make_rng(seed, "polish"))
         plan = routes, held_out, stats
-        rows.append({**key, "day": "undisturbed", "policy": "plan", **polished})
+        rows.append({
+            **key, "day": "undisturbed", "policy": "plan", **figures(state, inst),
+            "wall_mean_s": time.perf_counter() - t0})
 
         rates = DisruptionRates(**cfg["intensities"][level])
         events = day_events(
@@ -139,9 +135,13 @@ def run_day(path: str, level: str, seed: int, cfg: dict) -> list[dict]:
         row = {**key, "day": "disrupted", "policy": "hindsight", "error": None}
         try:
             driven.sort(key=lambda d: d[0])
-            _routes, found = hindsight(
-                events, held_out, [routes, driven[0][1]], cfg["hindsight_seconds"],
-                "hindsight")
+            day = known_day(inst, events, held_out, base)
+            t0 = time.perf_counter()
+            state = solve_hindsight(
+                day, [routes, driven[0][1]], vehicle, model, booked, base,
+                cfg["hindsight_seconds"], make_rng(seed, "hindsight"))
+            found = figures(state, day.instance)
+            found["wall_mean_s"] = time.perf_counter() - t0
             row |= found
             # It starts from this very day, so it can only be cheaper. Kept, not
             # dropped: such a day is a bug to be understood.

@@ -143,4 +143,30 @@ def solve_hindsight(
     return state
 
 
-__all__ = ["KnownDay", "known_day", "solve_hindsight"]
+
+def book_vans(
+    instance: Instance,
+    routes: Sequence[Sequence[int]],
+    held_out: Sequence[int],
+    vehicle: Vehicle,
+    energy_model: EnergyModel | None,
+    config: GAConfig,
+    dynamic: DynamicConfig,
+    lateness_weight: float,
+    budget_s: float,
+    rng: np.random.Generator,
+) -> tuple[list[list[int]], FleetState]:
+    """The morning plan: go on from the GA's one-trip `routes` with second
+    trips and `config.c_vehicle` for every van that goes out. Returns the
+    routes of the vans needed and the day as it goes if nothing happens.
+
+    lateness_weight: high, so that nobody is promised a late visit."""
+    state = solve_hindsight(
+        known_day(instance, [], held_out, dynamic), [routes], vehicle, energy_model,
+        config, dynamic.model_copy(update=dict(lateness_weight=lateness_weight)),
+        budget_s, rng)
+    driven = [vs.executed for vs in state.vehicles.values()]
+    return [r for r in driven if any(r)], state
+
+
+__all__ = ["KnownDay", "book_vans", "known_day", "solve_hindsight"]

@@ -6,10 +6,11 @@ instances:
   - data/instances/hyderabad_n100_noelev_seed42.json
 constant_rate_kwh_per_km: 0.15
 held_out_fraction: 0.15
-output: results/ortools_check_2026-12
+output: results/ortools_check_2026-12b
 seeds: [101, 102, 103, 104]
-workers: 3
-polish_seconds: 10
+workers: 2
+polish_seconds: 20
+morning_lateness_per_hour: 36000
 ga:  # as in replanning_pilot.yaml
   budget_seconds: 20
   population_size: 10

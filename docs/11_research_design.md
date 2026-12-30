@@ -124,13 +124,17 @@ during the day it costs what `configs/costs_inr.yaml` says.
 
 ### Outside check of the morning plan
 
-If the morning plan were poor, re-planning would look good. On 12 days without
-charging, OR-Tools got the same orders, vans, prices and 30 seconds
-(`scripts/run_ortools_check.py`). It found a plan on 8, and ours was cheaper on
-each, by 0.2 to 2.8 %. On the other 4 it found none with the 12 vans ours needs.
-Three of our 12 plans use the option of being late at a price, by 21 seconds in
-total at most; OR-Tools was held to the windows. Charging has no direct
-counterpart in its routing library, so there is no such check for 5 kWh vans.
+If the morning plan were poor, re-planning would look good. On 12 days with
+25 kWh vans, OR-Tools got the same orders, vans, prices (that of a van included)
+and 40 seconds, and could send vans on second trips too
+(`scripts/run_ortools_check.py`). It found a plan on 10. Ours cost less on each,
+by 7.7 to 15.2 %: it needs 7 or 8 vans, OR-Tools 8 or 9. This is OR-Tools with
+its standard guided local search, not tuned, so it shows that our plans are not
+weak, not how good OR-Tools can be. On the largest difference our plan charges
+2 kWh on the way, which OR-Tools cannot. One of our plans is late, by half a
+second. On cases small enough to enumerate, both find the optimum. Charging has
+no direct counterpart in its routing library, so there is no such check for
+5 kWh vans.
 
 ## 11.5 Hypotheses
 
