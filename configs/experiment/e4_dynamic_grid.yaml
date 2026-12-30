@@ -3,9 +3,7 @@
 #
 # Full spec: 5 policies x 3 intensities x 4 degree-of-dynamism levels x 30
 # seeds = 1800 runs, ~300 core-hours -- not feasible in one session, the
-# same situation E1/E3/the MILP baseline faced. Scoped down, stated as such
-# (see thesis/chapters/09_results.tex's precedent for how E1/E3 report a
-# reduced grid honestly):
+# same situation E1/E3/the MILP baseline faced. Scoped down, stated as such:
 #   - 2 intensities (Medium, High) instead of 3 -- Low trivially favours
 #     P0/P1 and isn't the interesting contrast.
 #   - 1 degree-of-dynamism level (0.15) instead of 4 -- dod=0 is already

@@ -145,7 +145,7 @@ class Solution:
 ```
 
 **Insist on `CostBreakdown`, not a scalar.** You will need distance/energy/time/penalty
-components separately for every table in your results chapter, and retrofitting this
+components separately for every results table, and retrofitting this
 later is painful.
 
 ### `Evaluator`
@@ -187,8 +187,7 @@ that is over 20 minutes per run. Unacceptable for 30-seed experiments.
 | T2 | SOS2 MILP (exact CC-CV curve) + ToU fixed-point iteration | ~21 ms measured, 21-node route | Elites only, every `k=10` generations; and the final solution |
 
 T0 gives correct *feasibility* and a good cost estimate; T1/T2 give the exact charging
-cost and the duals. Report the cascade in your thesis — it's a legitimate engineering
-contribution and it is the difference between a project that runs and one that doesn't.
+cost and the duals. The cascade is what makes the runtime feasible.
 
 **Caching:** memoise the LP by a hash of `(route node sequence, station set, initial
 SoC bucket, departure-time bucket)`. Hit rates above 60% are typical late in a GA run
@@ -231,7 +230,7 @@ data-structure decision in the project. Get it wrong and your rolling horizon wi
 silently re-plan things that already happened, producing beautiful, invalid results.
 
 **Invariants to assert on every commit** (write these as `assert`s, keep them on in
-experiments — the cost is nothing compared to a corrupted results chapter):
+experiments — the cost is nothing compared to corrupted results):
 
 1. `executed` is a prefix of the previous plan and never shrinks.
 2. Every customer appears in exactly one of: some vehicle's `executed ∪ committed ∪

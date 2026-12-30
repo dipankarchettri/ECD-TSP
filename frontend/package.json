@@ -2,6 +2,8 @@
   "name": "evrp-dashboard",
   "version": "0.1.0",
   "private": true,
+  "author": "Dipankar Chettri",
+  "license": "MIT",
   "scripts": {
     "dev": "vite",
     "build": "vite build",

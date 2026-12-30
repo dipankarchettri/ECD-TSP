@@ -25,7 +25,7 @@ J_PER_KWH = 3.6e6
 
 @dataclass
 class VehicleParams:
-    """Light commercial EV.  Cite a manufacturer spec sheet for these in the thesis."""
+    """Light commercial EV.  Cite a manufacturer spec sheet for these."""
 
     mass_curb_kg: float = 1600.0
     payload_max_kg: float = 600.0

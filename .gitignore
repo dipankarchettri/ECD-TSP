@@ -49,14 +49,5 @@ frontend/node_modules/
 frontend/dist/
 frontend/.vite/
 
-# Thesis writeup: its own self-contained LaTeX toolchain (tectonic binary,
-# package cache) and build output -- not source code, not part of the
-# reproducible research pipeline, not to be reviewed as a diff.
-thesis/
-
 # Demo launcher PIDs and logs
 .demo/
-
-# Proposal and presentation material, not source code
-kscst/
-PPT_MODULES.md

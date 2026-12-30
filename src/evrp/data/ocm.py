@@ -26,7 +26,7 @@ from evrp.paths import data_raw_dir
 logger = logging.getLogger(__name__)
 
 _OCM_BASE = "https://api.openchargemap.io/v3/poi/"
-_UA = "EVRP-Dissertation/1.0 (academic research)"
+_UA = "evrp-dynamic/1.0"
 
 _RAW_DIR = data_raw_dir()
 _RETRY_BACKOFF_S = 2.0

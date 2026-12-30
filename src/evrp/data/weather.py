@@ -19,7 +19,7 @@ logger = logging.getLogger(__name__)
 _ARCHIVE_URL = "https://archive-api.open-meteo.com/v1/archive"
 
 _CACHE_DIR = data_raw_dir() / "weather"
-_UA = "EVRP-Dissertation/1.0 (academic research)"
+_UA = "evrp-dynamic/1.0"
 
 
 def fetch_temperature(

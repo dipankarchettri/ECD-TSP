@@ -53,7 +53,7 @@ The **clairvoyant offline optimum** deserves explanation: solve the full instanc
 *after the fact*, knowing all dynamic requests and disruptions from the start. This is
 the lower bound on any online policy. Reporting `cost_online / cost_clairvoyant` is
 called the *value of information* or *competitive ratio* and it's a much more meaningful
-number than raw cost. Almost no student project computes it. Compute it.
+number than raw cost. Compute it.
 
 ---
 
@@ -64,7 +64,7 @@ number than raw cost. Almost no student project computes it. Compute it.
 - **Output:** frozen configuration used everywhere after week 9
 - **Critical:** tune on instances you do **not** report results on. Tuning and testing on
   the same instances is the single most common methodological error in metaheuristic
-  papers and a reviewer will catch it.
+  papers.
 
 ### E2 — Validation against literature (static)
 - Instances: Schneider small (36) + large (56)
@@ -102,7 +102,7 @@ Primary response variables: total cost, p95 latency, `churn_time`, rejected requ
 
 Expected result (and a nice one): P1 is near-optimal at low disruption, P2/P3 pull ahead
 as intensity rises, P4 never justifies its latency. If that's what you find, you have a
-clean, defensible recommendation.
+clean recommendation.
 
 ### E5 — RQ3: Energy model fidelity
 - Configurations: `ConstantRate(0.15 kWh/km)` vs. `Physics(flat terrain)` vs.
@@ -124,8 +124,7 @@ Sweep `τ_budget ∈ {0.25, 0.5, 1, 2, 5, 10} s`. Plot cost vs. budget. Shows de
 
 ### E8 — Real-world case study
 The Bengaluru instance, one full day, animated map replay, narrative walkthrough of two
-or three disruptions and how the system responded. This is what makes the viva
-memorable and what goes in your presentation.
+or three disruptions and how the system responded.
 
 ---
 
@@ -144,8 +143,7 @@ memorable and what goes in your presentation.
 | Effect size | **Vargha–Delaney Â₁₂** (report alongside p-values) |
 | Multiple comparisons | Holm–Bonferroni correction |
 
-Use non-parametric tests. Metaheuristic result distributions are not normal, and a
-reviewer who sees a t-test on 30 GA runs will assume you don't know that.
+Use non-parametric tests. Metaheuristic result distributions are not normal.
 
 **Report Â₁₂, not just p.** With 30 seeds you can get `p < 0.001` on a 0.2% difference
 that nobody cares about. Â₁₂ tells you whether the difference matters:
@@ -169,11 +167,11 @@ IQR band. Log-scale x-axis. One per instance class.
 | Random restart hill-climbing | Shows the *population* contributes, not just the local search |
 
 That last one is underrated. If a simple multi-start local search matches your GA, your
-GA isn't doing anything — better to discover that yourself than have an examiner ask.
+GA isn't doing anything.
 
 ---
 
-## 8.5 Figure list (target: 12–15 for the thesis)
+## 8.5 Figure list
 
 1. System architecture diagram (from §02.1)
 2. Real Bengaluru instance map: depot, customers, real charging stations
@@ -198,31 +196,7 @@ diverging — that one image communicates the entire project.
 
 ---
 
-## 8.6 Thesis chapter mapping
-
-| Chapter | Content | Source doc |
-|---|---|---|
-| 1 Introduction | Motivation, EV logistics context, RQs | §01.7 |
-| 2 Literature Review | E-VRP, dynamic VRP, GA for routing, charging models | §01.6 |
-| 3 Problem Definition | Formal statement, assumptions, notation | §01, §03.1 |
-| 4 Mathematical Model | MILP, LP decomposition, energy physics, charging curve | §03 |
-| 5 Solution Method | GA design, Split, operators, LP integration, duals | §04 |
-| 6 Dynamic Framework | Simulator, state management, rolling horizon, policies | §05 |
-| 7 Experimental Setup | Data sources, instances, parameters, protocol | §06, §08.1–8.3 |
-| 8 Results | E2–E7 | §08.2 |
-| 9 Case Study | Bengaluru, E8 | §08.2 |
-| 10 Conclusions | Findings per RQ, limitations, future work | — |
-
-**Write chapters 3 and 4 in weeks 3–4**, not at the end. They're the parts that clarify
-your own thinking, and writing them early catches modelling errors before you've built on
-top of them.
-
----
-
-## 8.7 Limitations to state proactively
-
-Examiners find these anyway. Stating them yourself converts a weakness into evidence of
-critical thinking.
+## 8.6 Limitations
 
 - Charging-station queueing is approximated by a waiting-time distribution rather than
   simulated as a coupled queueing system; under high fleet density this under-estimates

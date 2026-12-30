@@ -25,7 +25,7 @@ from pathlib import Path
 import requests
 
 BASE = "https://api.openchargemap.io/v3/poi/"
-UA = "EVRP-academic-project/1.0 (dissertation research; contact: you@university.edu)"
+UA = "evrp-dynamic/1.0"
 
 # ConnectionTypeIDs relevant to a light commercial EV in most markets.
 CONNECTOR_WHITELIST = {
@@ -163,7 +163,7 @@ def main() -> int:
         print(f"  power (kW) min/median/max        {kws[0]:.1f} / "
               f"{kws[len(kws)//2]:.1f} / {kws[-1]:.1f}")
         frac = stats.get("power_imputed", 0) / max(1, stats.get("kept", 1))
-        print(f"\n  REPORT THIS IN YOUR THESIS: {frac:.1%} of retained stations "
+        print(f"\n  NOTE: {frac:.1%} of retained stations "
               "had imputed power ratings.")
     return 0
 

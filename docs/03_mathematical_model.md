@@ -1,7 +1,7 @@
 # 03 — Mathematical Model
 
-This is the chapter your examiners will read most carefully. Everything here should
-appear in your thesis essentially verbatim.
+The full model: notation, the exact MILP, energy physics, the charging LP and its
+extensions.
 
 ---
 
@@ -93,7 +93,7 @@ min  c^d · Σ_{(i,j)∈A} Σ_{k∈K} d_ij · x_ijk                       (dista
 (9)  a_i ≤ t_i ≤ b_i                                          ∀ i ∈ V
 ```
 Tighten `M_ij = max(0, b_i + s_i + Δ^max_i + τ_ij − a_j)`. Do **not** use `M = 10^6`;
-big-M laziness is why student MILPs never close the gap.
+big-M laziness is why many MILPs never close the gap.
 
 **Energy**
 
@@ -205,7 +205,7 @@ else:             E_batt = E_wheel · η_regen · η_dt · η_inv  (regeneration
 ```
 E_aux = (P_aux + P_hvac(T_amb)) · (d / v)
 ```
-with a simple, defensible HVAC model:
+with a simple HVAC model:
 ```
 P_hvac(T) = κ · |T − T_comfort|      κ ≈ 0.12 kW/°C, T_comfort = 22 °C
 ```
@@ -213,7 +213,7 @@ P_hvac(T) = κ · |T − T_comfort|      κ ≈ 0.12 kW/°C, T_comfort = 22 °C
 **Total** `e_ij = (E_batt + E_aux) / 3.6×10⁶` kWh
 
 **Recommended parameter values** (light commercial EV, e.g. a Tata Ace EV / Mahindra
-Zeo class vehicle — cite a manufacturer spec sheet in your thesis):
+Zeo class vehicle — check against a manufacturer spec sheet):
 
 | Parameter | Value |
 |---|---|
@@ -236,7 +236,7 @@ Zeo class vehicle — cite a manufacturer spec sheet in your thesis):
    exploit it. Always clamp per-arc regen to a fraction of capacity.
 2. **Payload changes along the route**, so `e_ij` is *route-dependent*. This breaks the
    assumption that arc energy is a static matrix entry. Two options:
-   - **(a) Simple, defensible:** compute `e_ij` at average payload (half-loaded) and
+   - **(a) Simple:** compute `e_ij` at average payload (half-loaded) and
      treat as static. State the approximation.
    - **(b) Rigorous:** define `e_ij(u) = e⁰_ij + γ_ij · u` where `u` is payload — still
      *linear in payload*, so the LP stays an LP if you also carry `u` as a variable.
@@ -323,12 +323,11 @@ Three ways out, in increasing order of rigour:
 | Option | Method | LP? | Recommend |
 |---|---|---|---|
 | **O1** | Constant price per station | Yes | Use for benchmark instances |
-| **O2** | **Fixed-point iteration**: solve LP with prices fixed by current arrival estimate → recompute arrival times → update prices → repeat until stable (typically 2–4 iterations) | Yes (repeated) | **Use this.** Cheap, converges, easy to defend as a heuristic |
+| **O2** | **Fixed-point iteration**: solve LP with prices fixed by current arrival estimate → recompute arrival times → update prices → repeat until stable (typically 2–4 iterations) | Yes (repeated) | **Use this.** Cheap and converges, but a heuristic |
 | **O3** | Add `θ_{i,p}` binaries → a tiny MILP with `|S|·|P|` binaries (typically < 20) | No, MILP | Use for the final solution and the exact baseline |
 
 Implement O2 as the default and O3 behind a flag. Then run an experiment showing the
-gap between them — that's a free half-page of results and demonstrates you understood
-the issue rather than papered over it.
+gap between them.
 
 **Report the iteration behaviour.** If O2 cycles (price flips back and forth), damp it:
 accept the new arrival time as `t ← (1−ω)·t_old + ω·t_new` with `ω = 0.5`, and cap at 5

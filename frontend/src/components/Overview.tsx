@@ -3,7 +3,7 @@ export default function Overview() {
     <section className="panel">
       <h2>Overview</h2>
       <p className="muted">
-        A restrained academic dashboard for the dynamic EVRP: the four-layer architecture, the delivery milestones, and the benchmark gate.
+        The dynamic EVRP at a glance: the four-layer architecture, the delivery milestones, and the benchmark gate.
       </p>
 
       <div className="architecture-card">

@@ -2,16 +2,13 @@
 
 ## 1.1 Give it the right name
 
-You called it "Energy-Constrained Dynamic TSP." That's a fine working title but it will
-cost you marks in a literature review, because with a *fleet* it isn't a TSP. The
-precise name in the literature is:
+The working title was "Energy-Constrained Dynamic TSP", but with a *fleet* it isn't a TSP.
+The precise name in the literature is:
 
 > **Dynamic Electric Vehicle Routing Problem with Time Windows, Partial Recharging and
 > Nonlinear Charging Functions** — D-E-VRPTW-PR-NL.
 
-Use "Energy-Constrained Dynamic TSP" nowhere in the thesis except perhaps as a
-parenthetical. Position yourself in the E-VRP family and the reviewer immediately knows
-which 40 papers you should have cited.
+This places the project in the E-VRP family.
 
 **Decomposition of the name:**
 
@@ -58,7 +55,7 @@ event, a new plan must be produced within a **wall-clock budget** `τ_budget` (t
 
 ---
 
-## 1.3 Assumptions (state these explicitly in your thesis — examiners ask)
+## 1.3 Assumptions
 
 **Accepted as given:**
 
@@ -73,7 +70,7 @@ event, a new plan must be produced within a **wall-clock budget** `τ_budget` (t
 | A7 | Charging price is piecewise-constant in time (ToU tariff) and known in advance | True for most Indian/EU commercial tariffs |
 | A8 | Once a vehicle departs for a node, that leg cannot be aborted | This is what makes "frozen prefix" well-defined |
 
-**Explicitly out of scope** (say so — a bounded scope reads as maturity, not laziness):
+**Explicitly out of scope:**
 
 - Charging-station *location* planning (that's a facility-location problem)
 - Vehicle-to-grid / bidirectional charging
@@ -95,7 +92,7 @@ dummy to be visited at most once. Choose `β ≈ ⌈|K| · 1.5⌉` or tune it.
 **In your GA you can sidestep this entirely.** Because station stops are inserted by a
 repair operator rather than encoded as permutation genes, you never need dummy nodes —
 the chromosome only permutes customers. This is a real implementation advantage of the
-GA approach and worth a paragraph in the thesis. You only need duplication for the exact
+GA approach. You only need duplication for the exact
 MILP baseline you'll run on small instances.
 
 ---
@@ -133,7 +130,7 @@ static problem, which is your benchmark-validation case.
 - Montoya, Guéret, Mendoza & Villegas (2017), *The E-VRP with nonlinear charging
   function*, TR-B 103 — the piecewise-linear concave charging curve you will use.
 - Keskin & Çatay (2016), *Partial recharge strategies for the EVRPTW* — justifies
-  partial recharging; also an ALNS paper you should cite when defending your GA choice.
+  partial recharging; also an ALNS paper you should cite when comparing with a GA.
 - Felipe et al. (2014) — multiple charging technologies, partial recharge; instances at
   100/200/400 customers.
 
@@ -153,10 +150,9 @@ static problem, which is your benchmark-validation case.
   biased fitness / diversity management. This is the GA design you should be copying.
 - Nagata & Bräysy — edge-assembly crossover, if you want a stronger crossover.
 
-**For your defence of GA over ALNS:**
+**The main alternative to a GA:**
 
-- Ropke & Pisinger (2006) — original ALNS. Cite it, acknowledge it, and explain your
-  positioning.
+- Ropke & Pisinger (2006) — original ALNS.
 
 ---
 

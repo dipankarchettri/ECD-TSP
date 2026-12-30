@@ -9,6 +9,7 @@ description = "Dynamic EV Routing Problem with Time Windows and Partial Rechargi
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
+authors = [{ name = "Dipankar Chettri" }]
 
 dependencies = [
     "numpy>=1.26",
@@ -31,6 +32,9 @@ api = ["fastapi>=0.110", "uvicorn[standard]>=0.29"]
 data = ["osmnx>=1.9", "polyline>=2.0", "rasterio>=1.3"]
 dev = ["pytest>=8.0", "ruff>=0.3", "rasterio>=1.3"]
 perf = []  # numba is a core dependency now; kept so ".[perf]" still installs
+
+[project.urls]
+Repository = "https://github.com/dipankarchettri/ECD-TSP"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -175,5 +175,11 @@ tests/         Python test suite
 - M. Keskin, B. Çatay (2016). Partial recharge strategies for the electric vehicle routing problem
   with time windows. *Transportation Research Part C* 65, 111-127.
 
-Benchmark solutions can be cross-checked with the verifier in `tools/evrptw-verifier`, which has its
-own licence.
+## Author
+
+Dipankar Chettri ([@dipankarchettri](https://github.com/dipankarchettri))
+
+## License
+
+Released under the [MIT License](LICENSE). The solution verifier in `tools/evrptw-verifier` is
+third-party software under the Apache License 2.0.

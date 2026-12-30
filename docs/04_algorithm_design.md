@@ -5,14 +5,12 @@
 ## 4.1 Why *memetic*, not plain GA
 
 A canonical GA (random-key or permutation, one-point crossover, swap mutation) on a
-100-customer VRPTW typically lands **15–30% above best-known**. That result will get you
-a pass and nothing more. The same GA with a local-search step applied to offspring lands
+100-customer VRPTW typically lands **15–30% above best-known**. The same GA with a local-search step applied to offspring lands
 **within 1–3%**. The extra code is roughly 200 lines.
 
 Every serious evolutionary VRP result since Prins (2004) is memetic. Build the memetic
-version; describe it as a *Hybrid Genetic Search* in the thesis and cite Vidal et al.
-(2012). Then, if you want, ablate the local search to show its contribution — that's a
-result, not a weakness.
+version; describe it as a *Hybrid Genetic Search* (Vidal et al., 2012). An ablation
+of the local search shows its contribution.
 
 ---
 
@@ -73,7 +71,7 @@ search and the final evaluation use the same cost, so a plan is never feasible i
 late in another. With a fleet cap (`max_vehicles`) the DP gains a dimension for routes
 used, and customers that do not fit are left out at `unserved_penalty` each.
 
-**Complexity note for the thesis:** `O(n²)` Split calls × `O(m)` station insertion each →
+**Complexity:** `O(n²)` Split calls × `O(m)` station insertion each →
 `O(n³)` worst case, but the `break` on capacity keeps the inner loop at `O(Ψ/q̄)` in
 practice. Measure and report the actual average.
 
@@ -96,9 +94,9 @@ d_BP(A, B) = |{ (a,b) adjacent in A but not in B }| / n
 
 Survivor selection: when population reaches `μ + λ`, remove the worst by `BF`, preferring
 to remove clones (distance 0) first. This prevents the premature convergence that kills
-most student GAs.
+most simple GAs.
 
-**Recommended parameters** (tune with `irace` in week 9 — see §08.6):
+**Recommended parameters** (tune with `irace` — see §08.2, E1):
 
 | Parameter | Default | Range to tune |
 |---|---|---|
@@ -132,7 +130,7 @@ Implement **OX**, then optionally **EAX** (edge assembly) if you have time — E
 best-known TSP crossover and adapts to VRP. OX is enough for a solid project.
 
 Do **not** use PMX for routing. It preserves positions rather than edges, and in routing
-it's edges that carry cost. This is a good sentence to have in your thesis.
+it's edges that carry cost.
 
 ### Mutation
 
@@ -240,7 +238,7 @@ Maintain separate `ω` for capacity, time windows, and SoC. Log them — the tra
 
 ---
 
-## 4.7 Dual-guided station insertion — your contribution
+## 4.7 Dual-guided station insertion
 
 Standard station insertion is myopic: it patches the *first* infeasibility with the
 *cheapest detour*. That's greedy in two ways and often produces routes with four small
@@ -262,8 +260,7 @@ several downstream violations at once.
 
 **How to evaluate it:** ablation. Run identical GAs with insertion strategies
 {min-detour, price-weighted, power-aware, dual-guided} across 30 seeds on Schneider's
-large instances. Report mean gap and number of charging stops. If dual-guided wins even
-marginally on stops-per-route, you have a defensible novelty claim for the paper.
+large instances. Report mean gap and number of charging stops.
 
 > **Be honest about the cost:** dual-guided insertion needs an LP solve per insertion
 > step, so it's ~50× slower than min-detour. The right framing is: use min-detour inside
@@ -326,10 +323,7 @@ seed_population = [
 ```
 
 Perturbation = remove `⌈0.15·n⌉` random customers and reinsert greedily. This is
-literally an ALNS ruin-and-recreate operator used as a GA initialiser — mention that in
-the thesis; borrowing the good idea while keeping the GA framework is exactly the right
-engineering judgement, and saying so pre-empts the "why not ALNS" question.
+literally an ALNS ruin-and-recreate operator used as a GA initialiser.
 
 **Result to expect:** warm-started GA reaches within 2% of a cold 60-second run in about
-1.5 seconds, because the search starts from an already-good basin. Measure this — it's
-one of your headline figures.
+1.5 seconds, because the search starts from an already-good basin. Measure this.

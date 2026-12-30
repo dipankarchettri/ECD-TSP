@@ -21,7 +21,7 @@ logger = logging.getLogger(__name__)
 
 _OVERPASS_URL_DEFAULT = "https://overpass-api.de/api/interpreter"
 _RAW_DIR = data_raw_dir()
-_UA = "EVRP-Dissertation/1.0 (academic research)"
+_UA = "evrp-dynamic/1.0"
 _RETRY_STATUSES = {429, 504}
 _RETRY_BACKOFF_S = 2.0
 

@@ -44,7 +44,7 @@ GET http://localhost:5000/route/v1/driving/{lon,lat;lon,lat}?overview=full&geome
 **Unlimited, offline, reproducible, ~10 ms for a 120×120 matrix.** Note `--max-table-size`
 defaults to 100 and will silently reject bigger matrices — raise it.
 
-**Reproducibility bonus for the thesis:** record the Geofabrik extract date. Your results
+**Reproducibility:** record the Geofabrik extract date. Your results
 are then exactly reproducible; API-based results are not, because OSM changes weekly.
 
 Keep ORS as a **fallback and a cross-check**: routing 20 random pairs through both and
@@ -111,8 +111,7 @@ to disk, never call it again during experiments.** `code/ocm_fetch.py` does this
 
 **Expect gaps.** OCM coverage in Indian cities is decent but incomplete, and power
 ratings are often missing. Document your imputation rule (e.g. missing `PowerKW` → 7.4 kW
-if AC, 50 kW if DC) and report what fraction you imputed. Examiners like honesty about
-data quality far more than they like a clean-looking dataset.
+if AC, 50 kW if DC) and report what fraction you imputed.
 
 ---
 
@@ -220,7 +219,7 @@ out body;
 
 Then sample `n` of them. This gives you customers that are on real road-accessible
 locations, with real spatial clustering — far more realistic than uniform random points,
-and it's a defensible instance-generation methodology you can describe in one paragraph.
+and easy to describe and reproduce.
 
 **Depot placement:** pick a real industrial/logistics area in your city. Name it.
 
@@ -292,8 +291,8 @@ data/
   you'll spend a week debugging results computed with stale physics.
 - Raw API responses are date-stamped and **immutable**. Never overwrite.
 - Commit the *generated instances* to your repo (they're small). Do not commit the `.pbf`.
-- Log every external API call to a file with timestamp and response code. When a reviewer
-  asks "how much of this is real data?", you have the answer.
+- Log every external API call to a file with timestamp and response code, so
+  it is clear how much of the data is real.
 
 ---
 
