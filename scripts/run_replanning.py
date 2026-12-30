@@ -70,11 +70,11 @@ def run_day(path: str, level: str, seed: int, cfg: dict) -> list[dict]:
     base = costs.dynamic_config(load_dynamic_config(**cfg.get("dynamic", {})))
     key = dict(instance=Path(path).stem, intensity=level, seed=seed)
 
-    def hindsight(events, held_out, starts, budget, name):
+    def hindsight(events, held_out, starts, budget, name, config=booked, dyn=base):
         day = known_day(inst, events, held_out, base)
         t0 = time.perf_counter()
         state = solve_hindsight(
-            day, starts, vehicle, model, booked, base, budget, make_rng(seed, name))
+            day, starts, vehicle, model, config, dyn, budget, make_rng(seed, name))
         cost, kpi = executed_cost(state, day.instance, booked, base)
         return [vs.executed for vs in state.vehicles.values()], dict(
             cost=cost.total, **{f"cost_{k}": getattr(cost, k) for k in PARTS},
@@ -85,10 +85,16 @@ def run_day(path: str, level: str, seed: int, cfg: dict) -> list[dict]:
         routes, held_out, stats = initial_plan(
             inst, vehicle, model, costs.ga_config(ga, vans_booked=False), seed,
             cfg["held_out_fraction"])
-        # The vans are booked now: polish the plan with the search the joint
-        # policies use, so that they do not win by finishing its work.
+        # Go on with the search the joint policies use, so that they do not win
+        # by finishing its work. It knows second trips, so fewer vans do. Only
+        # those are booked: spare ones would make reacting look free. Nobody
+        # is promised a visit that is late from the start.
+        strict = base.model_copy(update=dict(
+            lateness_weight=cfg["morning_lateness_per_hour"] / 3600.0))
         routes, polished = hindsight(
-            [], held_out, [routes], cfg["polish_seconds"], "polish")
+            [], held_out, [routes], cfg["polish_seconds"], "polish",
+            costs.ga_config(ga, vans_booked=False), strict)
+        routes = [r for r in routes if len(r) > 2]
         plan = routes, held_out, stats
         rows.append({**key, "day": "undisturbed", "policy": "plan", **polished})
 

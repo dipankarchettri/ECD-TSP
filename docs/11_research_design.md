@@ -114,6 +114,14 @@ Each city comes with 25 and 5 kWh vans, and with the original delivery windows
 (15 to 120 minutes) and windows twice as long. 25 kWh vans never need to charge
 on these days; 5 kWh is not a van on sale but a way to make charging matter.
 
+### The morning plan and the vans
+
+The GA plans one trip per van. The joint search then goes on from its plan with
+second trips and the daily price of a van, and only the vans it uses are booked:
+about 7 for 25 kWh and 8 or 9 for 5 kWh in Bengaluru. Spare vans would make
+reacting look free. Lateness is ruled out at this point by a very high price;
+during the day it costs what `configs/costs_inr.yaml` says.
+
 ### Outside check of the morning plan
 
 If the morning plan were poor, re-planning would look good. On 12 days without
@@ -179,4 +187,7 @@ more than better re-planning.
   policies on four of them. It planned one trip per van and turned down orders
   the policies served on a second one. All searches can now plan a stop at the
   depot in between (docs/05 sec 5.8), and hindsight is also started from the
-  cheapest day a policy drove. None of that pilot's figures are used.
+  cheapest day a policy drove. A second pilot was stopped too: with second
+  trips 7 of the 12 vans booked were enough, and the rest stood by for free.
+  While fixing that, the search was also taught to price lateness that comes
+  from charging. No figure of either pilot is used.

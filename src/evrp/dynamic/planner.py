@@ -155,11 +155,15 @@ class Planner:
             + d.shortfall_weight * (c.penalty_soc + s.short_kwh)
             + d.overload_weight * c.penalty_capacity
         )
-        vs = self.fleet.state.vehicles[vid]
-        if not self.customers(vs.executed + vs.committed):
+        if self.unused(vid):
             # A van that never serves anyone costs nothing (kpi.executed_cost).
             return total + self.config.c_vehicle if self.customers(tail) else 0.0
         return total
+
+    def unused(self, vid: int) -> bool:
+        """Whether the van has served nobody and is not about to."""
+        vs = self.fleet.state.vehicles[vid]
+        return not self.customers(vs.executed + vs.committed)
 
     def cost_ahead(self, vid: int, tail: list[int]) -> float:
         """`cost` without what the frozen stretch has already lost."""

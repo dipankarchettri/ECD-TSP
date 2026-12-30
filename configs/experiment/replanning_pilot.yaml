@@ -12,7 +12,8 @@ output: results/replanning_pilot_2026-12
 seeds: [101, 102, 103, 104, 105, 106, 107, 108, 109, 110]
 workers: 3  # wall-clock budgets: no more than idle cores
 
-polish_seconds: 10
+polish_seconds: 20  # second trips and the number of vans
+morning_lateness_per_hour: 36000  # rupees: nobody is planned to be served late
 hindsight_seconds: 60
 
 # scope as in docs/05 sec 5.4; the same time for each, so that scope and time

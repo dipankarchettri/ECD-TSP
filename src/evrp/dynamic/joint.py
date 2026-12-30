@@ -11,11 +11,13 @@ common start is assumed, unlike in `Split`.
 The search is elastic. Lateness is priced instead of forbidden, and a customer
 may stay out at the price given for them, so there is always a current plan
 to improve on. Its view of the day is approximate in two ways: travel times
-are those expected from when the current plan reaches each place, and lateness
-caused by charging is not seen. A van may unload at the depot and go out
-again; that stop is tried only right before or after an order whose load does
-not fit otherwise. The plans it returns are therefore only
+are those expected from when the current plan reaches each place, and where
+charging makes a van late, the stops are chosen as if it did not matter. The
+plans it returns are therefore only
 candidates: the caller costs them with `Planner.rank`.
+
+A van may unload at the depot and go out again. That stop is tried only right
+before or after an order whose load does not fit otherwise.
 
 `improve_plan` is the whole search; `evrp.dynamic.reoptimise` uses it from the
 middle of a day and `evrp.dynamic.hindsight` from the start of one.
@@ -35,7 +37,14 @@ from evrp.dynamic.planner import FAR, Planner
 from evrp.ga.fleet import _with_insertion
 from evrp.ga.local_search import _cost
 from evrp.ga.neighbourhood import build_nn_lists
-from evrp.optimise.kernel import EPS, INF, routes_for
+from evrp.optimise.kernel import (
+    EPS,
+    INF,
+    _energy,
+    _route_nodes,
+    routes_for,
+    sequence_cost,
+)
 
 MEMO_BITS = 14  # per van
 CHUNK = 100  # iterations between two looks at the clock
@@ -85,15 +94,70 @@ def _late_bound(p, seq, m, omega):
 
 
 @njit(cache=True)
+def _lateness(p, tw_end, nodes, n):
+    """How late a route with stations (nodes[0] its start, the rest up to n)
+    is in total against `tw_end`, charging what is needed up to the next stop."""
+    depart, soc, load = p.tw_start[0], p.soc_start, p.load_start
+    prev, late = p.origin, 0.0
+    for i in range(1, n):
+        c = nodes[i]
+        soc -= _energy(p, prev, c, load)
+        start = max(depart + p.dur[prev, c], p.tw_start[c])
+        if c <= p.n_customers:
+            late += max(0.0, start - tw_end[c])
+            load = load + p.demand[c] if c else 0.0
+            depart = start + p.service[c]
+        else:
+            used = peak = 0.0
+            a, aboard = c, load
+            for j in range(i + 1, n):
+                b = nodes[j]
+                used += _energy(p, a, b, aboard)
+                peak = max(peak, used + (p.home_reserve if b == 0 else 0.0))
+                if b > p.n_customers:
+                    break
+                aboard = aboard + p.demand[b] if b else 0.0
+                a = b
+            kwh = max(0.0, peak - soc)
+            soc += kwh
+            depart = start + kwh * p.time_per_kwh[c]
+        prev = c
+    return late
+
+
+@njit(cache=True)
+def _late_cost(p, tw_end, w, key, val, seq, m, omega, lateness, ub):
+    """Cost of the cheapest way to drive seq if deadlines did not matter, plus
+    what its lateness costs; INF if at least `ub`. `lateness` is what is there
+    without charging. Memoised like local_search._cost."""
+    h = np.uint64(1469598103934665603)
+    for t in range(m):
+        h = (h ^ np.uint64(seq[t])) * np.uint64(1099511628211)
+        h ^= h >> np.uint64(29)
+    slot = h & np.uint64(len(key) - 1)
+    v = val[slot]
+    if key[slot] != h or (v < 0.0 and -v < ub):
+        v = sequence_cost(p, w, seq, m, False, 0.0, ub - omega * lateness)
+        if v < INF:
+            nodes = np.zeros(4 * m + 8, np.int64)
+            n = _route_nodes(w, seq, m, nodes)
+            v += omega * max(lateness, _lateness(p, tw_end, nodes, n))
+        elif ub < INF:
+            v = -ub
+        key[slot], val[slot] = h, v
+    return v if 0.0 <= v < ub else INF
+
+
+@njit(cache=True)
 def _exact(strict, late, w, key, val, r, seq, m, omega, lateness, ub):
     """Cost of van r's route when it has to charge, or INF from `ub` on."""
     v = INF
     if lateness <= EPS:
         v = _cost(strict[r], w, key[2 * r], val[2 * r], seq, m, ub)
     if v == INF:
-        fine = omega[r] * lateness
-        v = fine + _cost(
-            late[r], w, key[2 * r + 1], val[2 * r + 1], seq, m, ub - fine)
+        v = _late_cost(
+            late[r], strict[r].tw_end, w, key[2 * r + 1], val[2 * r + 1], seq, m,
+            omega[r], lateness, ub)
     return v if v < ub else INF
 
 
@@ -420,7 +484,11 @@ def improve_plan(
     deadline = gone_from or {}
     omega = np.array([
         must if vid in deadline else settings.lateness_weight for vid in vids])
-    empty = np.array([planner.cost_ahead(vid, planner.way_home(vid)) for vid in vids])
+    # The fixed price of a van is taken off when it stays unused, since the
+    # compiled costs of routes leave it out.
+    empty = np.array([
+        planner.cost_ahead(vid, planner.way_home(vid))
+        - planner.config.c_vehicle * planner.unused(vid) for vid in vids])
     key = np.zeros((2 * len(vids), 1 << MEMO_BITS), np.uint64)
     val = np.zeros((2 * len(vids), 1 << MEMO_BITS))
 

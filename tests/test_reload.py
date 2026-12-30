@@ -11,7 +11,7 @@ import pytest
 from evrp.dynamic.engine import run_dynamic
 from evrp.dynamic.events import Event, EventType
 from evrp.dynamic.hindsight import known_day, solve_hindsight
-from evrp.dynamic.joint import Plan, improve_plan, plan_rank
+from evrp.dynamic.joint import Plan, _lateness, improve_plan, plan_rank
 from evrp.dynamic.kpi import executed_cost
 from evrp.optimise.evaluator import evaluate_route
 from evrp.optimise.kernel import routes_for
@@ -183,3 +183,47 @@ def test_hindsight_is_no_dearer_when_vans_go_out_twice(policy):
         make_rng(1, "h"))
     assert state.rejected == []
     assert executed_cost(state, inst, ga, dyn)[0].total <= cost + 1e-6
+
+
+@pytest.mark.parametrize("seed", range(3))
+def test_the_price_of_a_van_decides_how_many_go_out(seed):
+    """Two trips of one van against one trip each of two."""
+    inst, model = _random_world(80 + seed, 5, payload=3.0)
+    start = [[0, 1, 2, 3, 0], [0, 4, 5, 0]]
+    used = {}
+    for price in (0.0, 30.0, 1000.0):
+        run = _Run(inst, model, start)
+        planner = _planner(run)
+        planner.config = GA.model_copy(update=dict(c_vehicle=price))
+        plan = Plan({v: planner.start(v).tail for v in (0, 1)}, ())
+        found, _ = improve_plan(
+            planner, plan, {}, 60.0, make_rng(seed, "t"), max_iterations=3000)
+        assert plan_rank(planner, found, {}) == pytest.approx(
+            _best_by_enumeration(planner, [0, 1], [1, 2, 3, 4, 5]))
+        used[price] = sum(bool(planner.customers(t)) for t in found.tails.values())
+    assert used[1000.0] <= used[30.0] <= used[0.0]
+
+
+@pytest.mark.parametrize("seed", range(4))
+def test_lateness_behind_a_charging_stop_is_priced_in_the_search(seed):
+    """The compiled lateness of a route is the one it has when driven."""
+    inst, model = _random_world(
+        90 + seed, 5, payload=3.0, capacity_kwh=30.0,
+        station_at=((3.0, 3.0), (-3.0, -3.0), (3.0, -3.0)))
+    run = _Run(inst, model, [[0, 1, 2, 0]])
+    planner = _planner(run)
+    late, strict = (planner.anchored_problem(0, x) for x in (True, False))
+    n_late = 0
+    for perm in itertools.permutations(range(1, 6), 4):
+        seq = [*perm[:2], 0, *perm[2:]]
+        route = routes_for(late, planner._work, [seq])[0]
+        if route is None:
+            continue
+        s = planner.start(0)
+        driven = evaluate_route(
+            [s.anchor, *route[1:]], inst, model, planner.vehicle, planner.stations,
+            charge_policy="greedy")
+        found = _lateness(late, strict.tw_end, np.array(route), len(route))
+        assert found == pytest.approx(driven.cost.penalty_tw, abs=1e-6)
+        n_late += found > 0
+    assert n_late
