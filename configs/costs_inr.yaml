@@ -1,0 +1,111 @@
+# Operating costs of a small electric delivery van in Bengaluru, in rupees.
+# Loaded by evrp.costs. Every entry: value used, plausible range (low, high)
+# for the sensitivity test, and where it comes from.
+#   basis: source      a published figure, taken over as it is
+#          derived     computed from published figures and the assumptions named
+#          assumption  no usable source found; the range is a judgement
+# Sources were read in December 2026.
+
+maintenance_per_km:
+  value: 0.5
+  low: 0.2
+  high: 0.8
+  basis: assumption
+  note: >
+    Tyres, service, repairs. Only trade sites give figures for small electric
+    vans in India, 0.2 to 0.8 per km (yomobility.com, cmv360.com).
+
+driver_per_hour:
+  value: 83.1
+  low: 0.0
+  high: 166.0
+  basis: derived
+  note: >
+    Karnataka minimum wage for a light motor vehicle driver, zone I, about 665
+    per day from April 2026 (labourcodes360.com/minimum-wages/karnataka), over
+    8 hours. low: the driver is paid for the day whatever the route does.
+    high: twice the minimum wage.
+
+depot_energy_per_kwh:
+  value: 4.5
+  low: 4.5
+  high: 9.4
+  basis: source
+  note: >
+    KERC tariff schedule LT-6(c), energy charge for EV charging, 2025-26 to
+    2027-28 (hrecs.co.in/app/documents/TariffRates2026-27-28.pdf). Fixed
+    charges are left out. The schedule's time-of-day rates apply to state
+    transport depots only, so none are used. high: BCG (2023), last-mile
+    deliveries in India.
+
+public_energy_per_kwh:
+  value: 20.0
+  low: 8.0
+  high: 30.0
+  basis: source
+  note: >
+    Typical price at public chargers; operators in Bengaluru list 14 to 22,
+    without tax (chargedekho.in/prices, bharatrevolt.com/cost-of-ev-charging-india).
+    Aggregator sites, so indicative only.
+
+battery_wear_per_kwh:
+  value: 3.0
+  low: 1.5
+  high: 6.0
+  basis: derived
+  note: >
+    Per kWh driven. LFP pack at 81 USD/kWh (BloombergNEF, December 2025), at an
+    assumed 90 INR/USD, over an assumed 3000 cycles of 80 percent depth.
+
+van_per_day:
+  value: 743.0
+  low: 743.0
+  high: 743.0
+  basis: derived
+  note: >
+    Tata Ace EV at about 10.85 lakh (trucks.cardekho.com), assumed 7 years at
+    10 percent interest and 300 working days a year. Only sizes the fleet
+    before the day starts: afterwards the vans are booked, whatever happens.
+
+unserved_per_order:
+  value: 350.0
+  low: 140.0
+  high: 490.0
+  basis: source
+  note: >
+    Typical loaded cost of a failed delivery, range 285 to 490
+    (clickpost.ai/blog/ndr-failed-delivery-statistics-india); other trade
+    sites say 120 to 220. Used for refused and for unserved orders.
+
+lateness_per_hour:
+  value: 350.0
+  low: 60.0
+  high: 1400.0
+  basis: assumption
+  note: >
+    An order one hour late is taken to be as bad as a failed one. No source
+    was found.
+
+plan_change:
+  value: 5.0
+  low: 0.0
+  high: 50.0
+  basis: assumption
+  note: >
+    What a re-plan must save before a fully changed plan is sent out
+    (kappa_churn of configs/dynamic.yaml). About 0.15 percent of a day's cost,
+    as before.
+
+shortfall_per_kwh:
+  value: 1000.0
+  low: 1000.0
+  high: 1000.0
+  basis: assumption
+  note: Prohibitive. A van must not run dry, so this is no price anyone pays.
+
+overload_per_kg:
+  value: 1000.0
+  low: 1000.0
+  high: 1000.0
+  basis: assumption
+  note: Prohibitive, as above.
