@@ -114,6 +114,7 @@ def sample_customers(
     osrm_base: str = "http://localhost:5000",
     min_separation_m: float = 100.0,
     retry_cap: int = 10,
+    elements: list[dict] | None = None,
 ) -> tuple[list[Customer], dict]:
     """Return (customers, stats) from OSM POIs inside a bounding box.
 
@@ -136,11 +137,15 @@ def sample_customers(
         Minimum distance between accepted customers.
     retry_cap : int
         Max replacement attempts per rejected candidate.
+    elements : list[dict] | None
+        POIs already at hand (osm_extract.read_nodes) instead of Overpass.
     """
     # Raw response caching.
     cache_key = f"{bbox_str.replace(',', '_')}_{n}"
     cache_path = _RAW_DIR / f"overpass_pois_{cache_key}.json"
-    if cache_path.exists():
+    if elements is not None:
+        pass
+    elif cache_path.exists():
         elements = json.loads(cache_path.read_text())["elements"]
     else:
         _RAW_DIR.mkdir(parents=True, exist_ok=True)

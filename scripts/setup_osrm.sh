@@ -7,6 +7,9 @@
 #   MAX_CLIPPED_MB=150 \
 #   ./scripts/setup_osrm.sh
 #
+# Another city: also set REGION (file names), CONTAINER and a free PORT, as in
+# configs/cities/. An extract of the whole zone is reused if it is there.
+#
 # BBOX format: "west,south,east,north" (lng,lat).
 # MLD pipeline: extract -> partition -> customize.
 # Idempotent: skips steps whose outputs already exist.
@@ -38,8 +41,8 @@ done
 mkdir -p "$OUTPUT_DIR" data/raw
 ABS_OUTPUT="$(cd "$OUTPUT_DIR" && pwd)"
 
-REGION="bengaluru"
-PBF_FULL="$ABS_OUTPUT/${REGION}-full.osm.pbf"
+REGION="${REGION:-bengaluru}"
+PBF_FULL="$ABS_OUTPUT/southern-zone.osm.pbf"
 PBF_CLIPPED="$ABS_OUTPUT/${REGION}.osm.pbf"
 EXTRACT_DATE=$(date +%Y-%m-%d)
 
@@ -74,7 +77,7 @@ fi
 # --- osrm-extract (idempotent) ---------------------------------------- #
 OSRM_BASE="$ABS_OUTPUT/${REGION}.osrm"
 
-if [[ ! -f "${OSRM_BASE}.hsgr" ]]; then
+if [[ ! -f "${OSRM_BASE}.ebg" ]]; then
     echo "Running osrm-extract ..."
     docker run -t -v "${ABS_OUTPUT}:/data" osrm/osrm-backend \
         osrm-extract -p /opt/car.lua /data/${REGION}.osm.pbf
@@ -119,8 +122,8 @@ elif command -v lsof &>/dev/null && lsof -i ":${PORT}" &>/dev/null; then
 fi
 
 # --- start server ----------------------------------------------------- #
-CONTAINER="evrp-osrm"
-if docker ps --filter "name=${CONTAINER}" --filter "status=running" --format "{{.ID}}" | grep -q .; then
+CONTAINER="${CONTAINER:-evrp-osrm}"
+if docker ps --filter "name=^${CONTAINER}$" --filter "status=running" --format "{{.ID}}" | grep -q .; then
     echo "Container ${CONTAINER} already running — skipping start"
 else
     echo "Starting osrm-routed on 127.0.0.1:${PORT} ..."
@@ -134,7 +137,12 @@ fi
 # --- metadata --------------------------------------------------------- #
 NODES=$(docker run --rm -v "${ABS_OUTPUT}:/data" osrm/osrm-backend \
     sh -c 'wc -l < /data/'"${REGION}"'.osrm.names' 2>/dev/null || echo "unknown")
-cat > data/raw/osm_extract_metadata.json <<EOF
+METADATA="data/raw/osm_extract_metadata_${REGION}_${EXTRACT_DATE}.json"
+if [[ -e "$METADATA" ]]; then
+    echo "$METADATA exists; raw records are never overwritten"
+    exit 0
+fi
+cat > "$METADATA" <<EOF
 {
     "source": "Geofabrik asia/india/southern-zone",
     "extract_date": "${EXTRACT_DATE}",
@@ -150,6 +158,6 @@ cat > data/raw/osm_extract_metadata.json <<EOF
 }
 EOF
 
-echo "Metadata written to data/raw/osm_extract_metadata.json"
+echo "Metadata written to $METADATA"
 echo "Server: http://127.0.0.1:${PORT}"
 echo "Stop:   docker stop ${CONTAINER}"

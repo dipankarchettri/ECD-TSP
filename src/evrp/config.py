@@ -209,6 +209,15 @@ class BBoxConfig(BaseModel):
 
 
 class DataConfig(BaseModel):
+    city: str = "bengaluru"
+    # OpenStreetMap extract (.osm.pbf) to take customers and OSM chargers from
+    # instead of asking Overpass.
+    osm_extract: str | None = None
+    osrm_url: str = "http://localhost:5000"
+    # Where the maps know few chargers: assume more at fuel stations of the
+    # extract, drawn at random, until there are this many.
+    fill_stations_to: int = 0
+    fill_power_kw: float = 30.0
     overpass_url: str = "https://overpass-api.de/api/interpreter"
     bbox: BBoxConfig
     depot_lat: float
@@ -242,7 +251,7 @@ class TopLevelConfig(BaseModel):
     ga: GAConfig
     simulator: SimulatorConfig
     data: DataConfig
-    elevation: ElevationConfig
+    elevation: ElevationConfig = ElevationConfig()
     instance: InstanceConfig
 
 

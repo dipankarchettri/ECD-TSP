@@ -1,0 +1,23 @@
+# Outside check of the morning plans of docs/11 (sec 11.6). 25 kWh vans, which
+# do not need to charge, so that OR-Tools solves exactly the same problem.
+instances:
+  - data/instances/bengaluru_n100_seed42.json
+  - data/instances/chennai_n100_noelev_seed42.json
+  - data/instances/hyderabad_n100_noelev_seed42.json
+constant_rate_kwh_per_km: 0.15
+held_out_fraction: 0.15
+output: results/ortools_check_2026-12
+seeds: [101, 102, 103, 104]
+workers: 3
+polish_seconds: 10
+ga:  # as in replanning_pilot.yaml
+  budget_seconds: 20
+  population_size: 10
+  offspring_per_generation: 20
+  use_local_search: true
+  p_ls: 0.30
+  use_biased_fitness: true
+  n_elite: 4
+  n_close: 3
+  fleet_reduction_evals: 1000
+  p_ruin: 0.80

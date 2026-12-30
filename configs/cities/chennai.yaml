@@ -1,0 +1,27 @@
+# 100 customers in chennai, for docs/11. Everything not set here comes from
+# default.yaml; built without elevation (no terrain tiles for this city).
+#   scripts/build_instance.py configs/cities/chennai.yaml --no-elevation
+# Needs the routing server of scripts/setup_osrm.sh for this city on port 5011
+# and OCM_API_KEY in the environment.
+
+data:
+  city: chennai
+  osm_extract: data/osrm/chennai.osm.pbf
+  osrm_url: http://localhost:5011
+  bbox: { min_lat: 12.80, min_lon: 79.95, max_lat: 13.25, max_lon: 80.35 }
+  depot_lat: 13.0827
+  depot_lon: 80.2707
+  n_customers: 100
+  station_radius_km: 25.0
+  station_source: merged
+  merge_distance_m: 50.0
+  # The maps list few public chargers here. More are assumed at fuel stations,
+  # so that small batteries face a network, not a gap in the data.
+  fill_stations_to: 150
+  fill_power_kw: 30.0
+
+instance:
+  output_dir: data/instances
+  seed: 42
+  horizon_s: 28800.0
+  weather_date: "2025-08-01"

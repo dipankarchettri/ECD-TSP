@@ -22,9 +22,11 @@ from evrp.data.customers import sample_customers
 from evrp.data.elevation import compute_elevation
 from evrp.data.haversine import HaversineProvider
 from evrp.data.ocm import fetch_stations
+from evrp.data.osm_extract import CHARGERS, FUEL, SHOPS, read_nodes
 from evrp.data.osrm import OSRMProvider
 from evrp.data.weather import fetch_temperature
 from evrp.domain.entities import Customer, Depot, Instance, LatLon, Station, Vehicle
+from evrp.paths import project_root
 from evrp.rng import make_rng
 
 logger = logging.getLogger(__name__)
@@ -205,7 +207,7 @@ def build_instance(
         Frozen, serializable problem instance.
     """
     cfg_path = Path(config_path)
-    default_path = cfg_path.parent / "default.yaml"
+    default_path = project_root() / "configs/default.yaml"
     cfg = load_config(cfg_path, default=default_path if default_path.exists() else None)
     dc = cfg.data
     ec = cfg.elevation
@@ -224,6 +226,11 @@ def build_instance(
         b = dc.bbox
         return f"{b.min_lat},{b.min_lon},{b.max_lat},{b.max_lon}"
 
+    shops = chargers = None
+    if dc.osm_extract:
+        extract = project_root() / dc.osm_extract
+        shops, chargers = read_nodes(extract, SHOPS), read_nodes(extract, CHARGERS)
+
     # ---- Fetch stations ----
     logger.info("Fetching stations (source=%s)...", dc.station_source)
     stations, station_meta = fetch_stations(
@@ -234,7 +241,19 @@ def build_instance(
         bbox_str=_bbox_str(),
         max_results=500,
         merge_distance_m=dc.merge_distance_m,
+        osm_elements=chargers,
     )
+    n_missing = dc.fill_stations_to - len(stations)
+    if n_missing > 0:
+        if not dc.osm_extract:
+            raise ValueError("fill_stations_to needs osm_extract")
+        sites = read_nodes(extract, FUEL)
+        pick = make_rng(seed, "assumed_stations").choice(
+            len(sites), size=min(n_missing, len(sites)), replace=False)
+        stations = [*stations, *(
+            Station(id=0, coords=LatLon(sites[k]["lat"], sites[k]["lon"]),
+                    power_kw=dc.fill_power_kw) for k in sorted(pick))]
+        station_meta["assumed_at_fuel_stations"] = len(pick)
     logger.info("Got %d stations", len(stations))
 
     # ---- Sample customers ----
@@ -244,7 +263,8 @@ def build_instance(
         n=dc.n_customers,
         seed=seed,
         overpass_url=dc.overpass_url,
-        osrm_base="http://localhost:5000",
+        osrm_base=dc.osrm_url,
+        elements=shops,
     )
     logger.info(
         "Got %d customers (%d snap rejected, %d sep rejected)",
@@ -310,7 +330,7 @@ def build_instance(
         raise ValueError(f"provider must be 'osrm' or 'haversine', got '{provider}'")
 
     if provider == "osrm":
-        prov = OSRMProvider()
+        prov = OSRMProvider(dc.osrm_url)
     else:
         prov = HaversineProvider()
 
@@ -415,14 +435,14 @@ def build_instance(
     # ---- Metadata ----
     bbox_min_lat, bbox_min_lon, bbox_max_lat, bbox_max_lon = _bbox()
     metadata = {
-        "name": "bengaluru",
+        "name": dc.city,
         "seed": seed,
         "horizon_s": ic.horizon_s,
         # duration_s comes from OSRM in seconds and station power in kW, so
         # an hour is 3600 duration units (see Instance.time_units_per_hour).
         "time_units_per_hour": 3600.0,
         "bbox": {
-            "name": "bengaluru",
+            "name": dc.city,
             "min_lat": bbox_min_lat,
             "min_lon": bbox_min_lon,
             "max_lat": bbox_max_lat,

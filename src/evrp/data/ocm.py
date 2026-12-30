@@ -280,6 +280,7 @@ def fetch_stations(
     max_results: int = 500,
     merge_distance_m: float = 50.0,
     cache: bool = True,
+    osm_elements: list[dict] | None = None,
 ) -> tuple[list[Station], dict]:
     """Fetch charging stations.
 
@@ -299,6 +300,8 @@ def fetch_stations(
         Proximity threshold for merging (meters).
     cache : bool
         Cache raw API responses to data/raw/.
+    osm_elements : list[dict] | None
+        OSM chargers already at hand (osm_extract.read_nodes) instead of Overpass.
 
     Returns
     -------
@@ -359,7 +362,9 @@ def fetch_stations(
                 )
             )
 
-    if source in ("osm", "merged"):
+    if source in ("osm", "merged") and osm_elements is not None:
+        osm_raw = _parse_osm(osm_elements)
+    elif source in ("osm", "merged"):
         if not bbox_str:
             raise ValueError("bbox_str required for OSM source")
         today = date.today().isoformat()

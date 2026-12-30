@@ -102,6 +102,28 @@ recorded for the decomposed one, where customers change vans only in a first
 greedy step. That is a change to docs/05 sec 5.5; the decomposed version stays
 the default and is kept for comparison.
 
+### Instances
+
+100 orders each at real shops, restaurants and offices, with driving times from
+OpenStreetMap: Bengaluru (180 mapped chargers), Chennai (17 mapped) and
+Hyderabad (5 mapped). In the last two, chargers of 30 kW, the median in
+Bengaluru, are assumed at randomly drawn fuel stations until there are 150.
+Results on small batteries there describe such a network, not today's.
+
+Each city comes with 25 and 5 kWh vans, and with the original delivery windows
+(15 to 120 minutes) and windows twice as long. 25 kWh vans never need to charge
+on these days; 5 kWh is not a van on sale but a way to make charging matter.
+
+### Outside check of the morning plan
+
+If the morning plan were poor, re-planning would look good. On 12 days without
+charging, OR-Tools got the same orders, vans, prices and 30 seconds
+(`scripts/run_ortools_check.py`). It found a plan on 8, and ours was cheaper on
+each, by 0.2 to 2.8 %. On the other 4 it found none with the 12 vans ours needs.
+Three of our 12 plans use the option of being late at a price, by 21 seconds in
+total at most; OR-Tools was held to the windows. Charging has no direct
+counterpart in its routing library, so there is no such check for 5 kWh vans.
+
 ## 11.5 Hypotheses
 
 * **H1** Most of the loss is unavoidable: `unavoidable / loss` is above one half

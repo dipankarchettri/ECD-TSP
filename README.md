@@ -88,9 +88,14 @@ BBOX="77.35,12.75,77.85,13.20" scripts/setup_osrm.sh    # road network and routi
 scripts/fetch_dem.sh                                    # elevation
 export OCM_API_KEY=...
 python scripts/build_instance.py configs/bengaluru.yaml
-python scripts/make_battery_variant.py \
-    --base data/instances/bengaluru_n100_seed42.json --capacity-kwh 5 --suffix cap5
+python scripts/make_variant.py \
+    --base data/instances/bengaluru_n100_seed42.json --suffix cap5 --capacity-kwh 5
 ```
+
+**Chennai and Hyderabad:** the same with `REGION`, `CONTAINER`, `PORT` and the bounding box of
+`configs/cities/<city>.yaml`, then `scripts/build_instance.py configs/cities/<city>.yaml
+--no-elevation`. Orders come from the local map file. Few public chargers are mapped there, so
+more are assumed at fuel stations.
 
 ## Usage
 
