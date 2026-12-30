@@ -212,7 +212,8 @@ def _candidate_table(
 def _fill_candidates(d_from, d, empty_from, empty, ids, reach, soc_range, cand):
     """cand rows for the origins whose distances and energies to all nodes are
     the rows of d_from and empty_from, left with `reach` kWh. Equal detours
-    keep the order of `ids`."""
+    keep the order of `ids`. With a tolerance: a van that charged just enough
+    for the next station has exactly that much left."""
     n, n_to, k = cand.shape
     best = np.empty(k)
     for a in range(n):
@@ -222,8 +223,8 @@ def _fill_candidates(d_from, d, empty_from, empty, ids, reach, soc_range, cand):
             for f in ids:
                 # A station on top of either endpoint offers no distinct stop.
                 if (
-                    empty_from[a, f] > reach or d_from[a, f] <= EPS
-                    or empty[f, b] > soc_range or d[f, b] <= EPS
+                    empty_from[a, f] > reach + EPS or d_from[a, f] <= EPS
+                    or empty[f, b] > soc_range + EPS or d[f, b] <= EPS
                 ):
                     continue
                 detour = d_from[a, f] + d[f, b]

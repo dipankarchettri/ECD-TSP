@@ -76,7 +76,7 @@ def _station_free(p, seq, m):
         if e < 0.0:
             e = -min(-e * p.regen_factor, p.regen_cap_kwh[prev, c])
         used += e + p.aux_kwh[prev, c]
-        peak = max(peak, used)
+        peak = max(peak, used + (p.home_reserve if t == m else 0.0))
         dist += p.dist[prev, c]
         start = max(depart + p.dur[prev, c], p.tw_start[c])
         load += p.demand[c]
@@ -90,7 +90,8 @@ def _station_free(p, seq, m):
         return exact, exact
     kwh = p.energy_floor * used
     bound += p.w_energy * kwh
-    bound += p.w_battery * p.min_price * max(0.0, kwh - p.soc_start)
+    bound += p.w_battery * p.min_price * max(
+        0.0, kwh + p.home_reserve - p.soc_start)
     return bound, INF
 
 
