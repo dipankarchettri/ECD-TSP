@@ -13,7 +13,7 @@ from itertools import pairwise
 from evrp.config import DynamicConfig, GAConfig
 from evrp.domain.entities import Instance, Vehicle
 from evrp.domain.solution import CostBreakdown
-from evrp.domain.state import FleetState
+from evrp.domain.state import FleetState, VehicleStatus
 from evrp.dynamic.fleet_manager import FleetManager
 from evrp.dynamic.rolling import advance_fleet
 from evrp.model.energy import EnergyModel
@@ -68,6 +68,20 @@ def executed_cost(
         n_rejected=len(state.rejected), n_unserved=len(state.unserved),
         n_stranded=len(state.stranded), n_cancelled=len(state.cancelled),
     )
+
+
+def recovery_cost(state: FleetState, instance: Instance, config: GAConfig) -> float:
+    """Bringing broken-down vans home, which `executed_cost` leaves out: the
+    way from their last stop at the ordinary price per distance and time.
+    Without it, breaking down would save a van the drive back."""
+    w, total = config.objective, 0.0
+    for vs in state.vehicles.values():
+        if vs.status == VehicleStatus.BROKEN and vs.log:
+            last = vs.log[-1].node
+            total += (
+                w.distance * float(instance.distance_m[last, 0])
+                + w.time * float(instance.duration_s[last, 0]))
+    return total
 
 
 def projected(

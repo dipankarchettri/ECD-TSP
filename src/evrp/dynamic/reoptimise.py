@@ -22,6 +22,11 @@ while that lowers the true cost, (2) each vehicle's own sequence is re-solved
 by the GA, and (3) the whole scope is accepted or rejected together.
 Customers can change vehicle in (1) only.
 
+With `replan_solver: joint` (configs/dynamic.yaml) stage 2 instead searches
+over all scoped vans together, each from its own place, time, charge and load
+(evrp.dynamic.joint), and customers can change vehicle throughout. A new order
+that the direct response would turn down is then first offered to that search.
+
 SERVICE_OVERRUN is not handled (docs/05 sec 5.1 samples it per visit, not as
 an event).
 """
@@ -37,6 +42,7 @@ from evrp.domain.entities import Instance, Vehicle
 from evrp.domain.state import VehicleStatus
 from evrp.dynamic.events import Event, EventType
 from evrp.dynamic.fleet_manager import FleetManager
+from evrp.dynamic.joint import Plan, improve_plan
 from evrp.dynamic.planner import TOL, Planner
 from evrp.dynamic.rolling import stop_vehicle, walk_plan
 from evrp.dynamic.stability import churn
@@ -65,6 +71,7 @@ class ReoptimiseOutcome:
     changed: tuple[int, ...] = ()
     rejected: tuple[int, ...] = ()  # new orders turned down
     unserved: tuple[int, ...] = ()  # promised customers nobody can reach
+    n_moved: int = 0  # customers a kept re-plan gave to another van
 
 
 # --------------------------------------------------------------------- #
@@ -225,6 +232,10 @@ def _respond(event: Event, planner: Planner) -> _Response:
             affected = affected | _repair(planner, vid)
         return _Response(affected)
 
+    if kind == EventType.REVIEW:  # nothing happened: re-plan all the same
+        vid = load["vehicle_id"]
+        return _Response({vid} & set(planner.active))
+
     raise NotImplementedError(f"unhandled event type: {kind!r}")
 
 
@@ -328,44 +339,67 @@ def reoptimise(
             rejected=response.rejected,
             unserved=tuple(sorted(set(state.unserved) - unserved_before)), **extra)
 
-    if response.rejected:
+    joint = dynamic.replan_solver == "joint"
+    offered = response.rejected if joint else ()
+    if response.rejected and not offered:
         return outcome(None, False, "rejected_request")
-    if not response.affected:
+    if not response.affected and not offered:
         return outcome(None, False, "no_affected_vehicle")
-    first = event.payload.get("vehicle_id", min(response.affected))
+    # Nobody took a turned-down order, so who is nearest comes from the event.
+    concerned = policy.scope(event, state, response.affected or None)
+    first = event.payload.get("vehicle_id", min(response.affected, default=None))
 
-    scope = sorted(
-        set(policy.scope(event, state, response.affected)) & set(planner.active))
+    scope = sorted(set(concerned) & set(planner.active))
+    if not scope and offered:
+        return outcome(None, False, "rejected_request")
     if not scope:
         return outcome(first, True, "p0_direct")
-    if state.vehicles[first].status == VehicleStatus.BROKEN:
+    if first is None or state.vehicles[first].status == VehicleStatus.BROKEN:
         first = scope[0]
 
     old = {vid: planner.start(vid).tail for vid in scope}
-    old_cost = sum(planner.cost(vid, t) for vid, t in old.items())
+    refusal = config.unserved_penalty
+    old_cost = sum(planner.cost(vid, t) for vid, t in old.items()) + (
+        refusal * len(offered))
     budget = policy.budget_seconds(event)
-    new = old
-    if len(scope) > 1:
-        new = rebalance(planner, old, t0 + dynamic.rebalance_share * budget)
-    per_vehicle = max(
-        (budget - (time.perf_counter() - t0)) / len(scope),
-        dynamic.min_vehicle_budget_s)
     gens = evals = 0
-    solved: dict[int, list[int]] = {}
-    for vid in scope:
-        solved[vid], g, e = _resolve_sequence(
-            planner, vid, new[vid], per_vehicle, seed, event)
-        gens, evals = gens + g, evals + e
+    left_out: tuple[int, ...] = ()
+    if joint:
+        found, gens = improve_plan(
+            planner, Plan(old, offered), {c: refusal for c in offered},
+            max(0.0, budget - (time.perf_counter() - t0)),
+            make_rng(seed, f"joint:{event.type}:{event.time}"))
+        solved, left_out = found.tails, found.left_out
+    else:
+        new = old
+        if len(scope) > 1:
+            new = rebalance(planner, old, t0 + dynamic.rebalance_share * budget)
+        per_vehicle = max(
+            (budget - (time.perf_counter() - t0)) / len(scope),
+            dynamic.min_vehicle_budget_s)
+        solved = {}
+        for vid in scope:
+            solved[vid], g, e = _resolve_sequence(
+                planner, vid, new[vid], per_vehicle, seed, event)
+            gens, evals = gens + g, evals + e
 
-    new_cost = sum(planner.cost(vid, t) for vid, t in solved.items())
+    new_cost = sum(planner.cost(vid, t) for vid, t in solved.items()) + (
+        refusal * len(left_out))
     changes = churn(
         instance, [old[v] for v in scope], [solved[v] for v in scope],
         {c for t in old.values() for c in planner.customers(t)})
     accept = new_cost + dynamic.kappa_churn * changes["edges"] < old_cost
+    n_moved = 0
     if accept:
         for vid in scope:
             planner.install(vid, solved[vid])
+            n_moved += len(
+                set(planner.customers(solved[vid])) - set(planner.customers(old[vid])))
+        taken = set(offered) - set(left_out)
+        n_moved -= len(taken)
+        state.rejected = [c for c in state.rejected if c not in taken]
+        response.rejected = tuple(left_out)
     return outcome(
         first, accept, "improved" if accept else "not_worth_churn",
         churn=changes, old_cost=old_cost, new_cost=new_cost, scope=tuple(scope),
-        n_generations=gens, n_evaluations=evals)
+        n_generations=gens, n_evaluations=evals, n_moved=n_moved)

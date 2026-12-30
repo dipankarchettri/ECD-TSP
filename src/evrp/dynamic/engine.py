@@ -32,7 +32,7 @@ from evrp.dynamic.events import (
     generate_disruption_stream,
 )
 from evrp.dynamic.fleet_manager import FleetManager
-from evrp.dynamic.kpi import check_run, executed_cost
+from evrp.dynamic.kpi import check_run, executed_cost, recovery_cost
 from evrp.dynamic.policies import build_policy
 from evrp.dynamic.simulator import Simulator
 from evrp.dynamic.subinstance import build_sub_instance
@@ -112,6 +112,19 @@ def resolve_events(
     return resolved
 
 
+def day_events(
+    rates: DisruptionRates, instance: Instance, held_out: list[int], n_vans: int,
+    surge_area_share: float, seed: int,
+) -> list[Event]:
+    """One day's disruptions, resolved: the same for every policy."""
+    return resolve_events(
+        generate_disruption_stream(
+            rates, horizon_s=event_horizon(instance),
+            rng=make_rng(seed, "dynamic:events"),
+            n_vehicles=n_vans, n_stations=len(instance.stations)),
+        instance, held_out, surge_area_share, seed)
+
+
 def run_dynamic(
     instance: Instance,
     vehicle: Vehicle,
@@ -128,6 +141,7 @@ def run_dynamic(
     traffic_surge_rate: float = 0.0,
     dynamic: DynamicConfig | None = None,
     plan: tuple[list[list[int]], list[int], tuple] | None = None,
+    events: list[Event] | None = None,
 ) -> tuple[list[list[int]], float, int, int, dict]:
     """Run the dynamic engine. Returns the same tuple shape as run_ga: the
     routes as driven, their cost, and diagnostics with the cost's parts
@@ -138,6 +152,8 @@ def run_dynamic(
     validation invariant, docs/05 sec 5.7).
 
     plan: a result of `initial_plan` to start from instead of solving here.
+    events: a day's resolved events (`day_events`) instead of drawing them
+    from the rates.
     """
     rates = DisruptionRates(
         new_request=disruption_rate,
@@ -148,7 +164,7 @@ def run_dynamic(
     )
     everyone = {c.id for c in instance.customers}
     manager = FleetManager()
-    if rates == DisruptionRates():
+    if events is None and rates == DisruptionRates():
         result = run_ga(instance, vehicle, energy_model, stations, config, seed=seed)
         manager.commit(result[0])
         manager.assert_invariants(everyone)
@@ -165,11 +181,9 @@ def run_dynamic(
     manager.assert_invariants(everyone)
 
     horizon_s = event_horizon(instance)
-    events = resolve_events(
-        generate_disruption_stream(
-            rates, horizon_s=horizon_s, rng=make_rng(seed, "dynamic:events"),
-            n_vehicles=len(routes), n_stations=len(instance.stations)),
-        instance, held_out, dynamic.surge_area_share, seed)
+    if events is None:
+        events = day_events(
+            rates, instance, held_out, len(routes), dynamic.surge_area_share, seed)
 
     sim = Simulator(
         horizon_s=horizon_s, fleet=manager,
@@ -189,6 +203,7 @@ def run_dynamic(
         **diagnostics,
         "cost_breakdown": cost,
         "kpi": kpi,
+        "recovery_cost": recovery_cost(state, instance, config),
         "reoptimise_outcomes": sim.outcomes,
         "held_out_customer_ids": held_out,
         "cancelled_customer_ids": sorted(state.cancelled),

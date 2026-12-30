@@ -311,3 +311,11 @@ at the same time, but its next leg stays open to change.
 **Events that could not matter are not generated.** On the Bengaluru instances every window
 closes within four hours of an eight-hour horizon, so events are drawn up to the last window's
 end. A new order is a held-out customer whose window can still be met from the depot.
+
+**Joint re-planning (31 December 2026).** With `replan_solver: joint` in
+`configs/dynamic.yaml`, stage 2 searches over all vans of the scope together
+(`evrp.dynamic.joint`): ruin and recreate, each van from its own place, time,
+charge and load. Customers can change vans throughout, not only in a first
+greedy step, and an order the direct response turned down is offered to it
+once more. The decomposed procedure above stays the default. Why both exist,
+and how they are compared, is in [11_research_design.md](11_research_design.md).

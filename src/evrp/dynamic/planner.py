@@ -135,10 +135,21 @@ class Planner:
             + d.overload_weight * c.penalty_capacity
         )
         vs = self.fleet.state.vehicles[vid]
-        unused = not self.customers(vs.executed + vs.committed)
-        if unused and self.customers(tail):
-            total += self.config.c_vehicle
+        if not self.customers(vs.executed + vs.committed):
+            # A van that never serves anyone costs nothing (kpi.executed_cost).
+            return total + self.config.c_vehicle if self.customers(tail) else 0.0
         return total
+
+    def cost_ahead(self, vid: int, tail: list[int]) -> float:
+        """`cost` without what the frozen stretch has already lost."""
+        d, s = self.dynamic, self.start(vid)
+        return self.cost(vid, tail) - (
+            d.lateness_weight * s.late_s + d.shortfall_weight * s.short_kwh)
+
+    def sunk(self, vids: Iterable[int]) -> float:
+        """Driver time up to the start of the vans' re-plannable parts: a cost
+        is counted from the start of the day, whatever is decided now."""
+        return self.config.objective.time * sum(self.start(v).depart_s for v in vids)
 
     def runs_dry(self, vid: int, tail: list[int]) -> bool:
         """Whether the charge falls below the floor on the way. Coming home on
@@ -210,17 +221,23 @@ class Planner:
             return [None] * len(seqs)
         key = (vid, late_allowed)
         if key not in self._problems:
-            self._problems[key] = self._anchored(vid, late_allowed)
+            self._problems[key] = self.anchored_problem(vid, late_allowed)
         routes = routes_for(self._problems[key], self._work, seqs)
         return [None if r is None else r[1:] for r in routes]
 
-    def _anchored(self, vid: int, late_allowed: bool) -> Problem:
+    def anchored_problem(
+        self, vid: int, late_allowed: bool, durations: np.ndarray | None = None,
+    ) -> Problem:
+        """The compiled problem of one van's remaining day. `durations`:
+        travel times to plan with instead of the usual ones."""
         s, base = self.start(vid), self._base
+        if durations is not None:
+            base = base._replace(dur=durations)
         cond = self.fleet.state.conditions.for_vehicle(vid)
         tw_start = base.tw_start.copy()
         for sid in cond.closures:
             tw_start[sid] = max(tw_start[sid], cond.usable_from(sid, s.depart_s))
-        first_leg = base.dur[s.anchor]
+        first_leg = self._base.dur[s.anchor]
         if cond.slowdowns:
             first_leg = np.array([
                 cond.travel_time(s.anchor, n, s.depart_s, float(d))

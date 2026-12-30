@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, ValidationError, model_validator
@@ -163,6 +164,13 @@ class DynamicConfig(BaseModel):
     partial_breakdown_s: float
     surge_area_share: float
     replan_lateness_s: float
+    replan_solver: Literal["decomposed", "joint"]
+    joint_mean_removed: int
+    joint_max_string: int
+    joint_start_temperature: float
+    joint_end_temperature: float
+    joint_rounds: int
+    must_serve_price: float
 
 
 def load_dynamic_config(**overrides) -> DynamicConfig:

@@ -29,3 +29,18 @@ partial_breakdown_speed: 0.6
 partial_breakdown_s: 3600.0
 surge_area_share: 0.2      # share of all locations inside a traffic surge
 replan_lateness_s: 60.0    # a surge matters where it adds more lateness
+
+# How stage 2 re-plans its scope (sec 5.5).
+#   decomposed: move customers between vans greedily, then re-solve each van
+#   joint: ruin and recreate over all vans of the scope at once
+replan_solver: decomposed
+# Joint search. Temperatures are shares of the cost still ahead; the rest is
+# as in Christiaens and Vanden Berghe (2020).
+joint_mean_removed: 10
+joint_max_string: 10
+joint_start_temperature: 0.003
+joint_end_temperature: 0.00003
+joint_rounds: 2  # travel times are updated to the best plan in between
+# Price inside the search for leaving out a customer already promised, so high
+# that it only happens when nobody can come at all.
+must_serve_price: 1000000.0

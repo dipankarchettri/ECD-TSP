@@ -159,6 +159,7 @@ tests/         Python test suite
 | [Data and APIs](docs/06_data_and_apis.md) | Sources and instance building |
 | [Experiments](docs/08_experiments_evaluation.md) | Measures, design, statistics |
 | [Results](docs/10_results.md) | Current results and limitations |
+| [Research design](docs/11_research_design.md) | When is re-planning worth it: question, measures, hypotheses |
 
 ## Limitations
 

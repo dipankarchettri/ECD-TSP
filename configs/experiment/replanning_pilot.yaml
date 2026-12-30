@@ -1,0 +1,45 @@
+# Pilot for docs/11: how much is there to save, and does the set-up work?
+#   python scripts/run_replanning.py --config configs/experiment/replanning_pilot.yaml
+# Training seeds only (101 and up). The main experiment uses seeds 1 to 30.
+
+instances:
+  - data/instances/bengaluru_n100_seed42.json
+  - data/instances/bengaluru_n100_seed42_cap5.json
+constant_rate_kwh_per_km: 0.15
+held_out_fraction: 0.15
+output: results/replanning_pilot_2026-12
+
+seeds: [101, 102, 103, 104, 105, 106, 107, 108, 109, 110]
+workers: 3  # wall-clock budgets: no more than idle cores
+
+polish_seconds: 10
+hindsight_seconds: 60
+
+# scope as in docs/05 sec 5.4; the same time for each, so that scope and time
+# are not mixed up. placebo: also run on a day when nothing happens.
+policies:
+  P0: { scope: P0, placebo: true }
+  D2: { scope: P2, solver: decomposed, budget_s: 2 }
+  D4: { scope: P4, solver: decomposed, budget_s: 2 }
+  J1: { scope: P1, budget_s: 2 }
+  J2: { scope: P2, budget_s: 2 }
+  J3: { scope: P3, budget_s: 2 }
+  J4: { scope: P4, budget_s: 2, placebo: true }
+  J4-long: { scope: P4, budget_s: 10, placebo: true }
+
+# Events per hour over the whole fleet, as in e4_dynamic.yaml.
+intensities:
+  medium: { new_request: 2.0, customer_cancel: 0.3, station_outage: 0.2, breakdown: 0.1, traffic_surge: 0.5 }
+  high: { new_request: 5.0, customer_cancel: 0.6, station_outage: 0.5, breakdown: 0.3, traffic_surge: 1.0 }
+
+ga:  # as tuned for the static benchmark
+  budget_seconds: 20
+  population_size: 10
+  offspring_per_generation: 20
+  use_local_search: true
+  p_ls: 0.30
+  use_biased_fitness: true
+  n_elite: 4
+  n_close: 3
+  fleet_reduction_evals: 1000
+  p_ruin: 0.80

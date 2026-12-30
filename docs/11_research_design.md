@@ -1,0 +1,155 @@
+# 11. Research design: when is re-planning an electric fleet worth it?
+
+Written before the main experiment. The pilot (sec 11.7) may change sample
+sizes and time budgets, not hypotheses or measures; changes after the first
+main run are listed in sec 11.8 with their reason.
+
+## 11.1 Question
+
+A delivery day of an electric fleet is disrupted: orders come in or are
+cancelled, vans break down, chargers fail, roads slow down. After each event a
+dispatcher can repair the plan as cheaply as possible, or re-plan one van, a
+few, or all of them.
+
+1. How much of a disrupted day's extra cost could be avoided at all?
+2. How much of that does each re-planning scope recover?
+3. What does it cost in changed plans for the drivers?
+4. Under which conditions (disruptions, spare time, battery size) does the
+   answer change?
+
+## 11.2 What is known
+
+Read in full or in the relevant parts, December 2026. The search was not
+exhaustive.
+
+| Work | Fleet and disruptions | Reference with full knowledge | Compares scopes | Measures plan changes |
+|---|---|---|---|---|
+| [Basso et al. 2022](http://dx.doi.org/10.1016/j.tre.2021.102496) | one electric van; orders, energy use | yes: 10.2 % below re-optimisation, 7.1 % below their learned policy (energy, 20 customers) | no | no |
+| [Shi, Cheng, Liu 2026](https://www.mdpi.com/2071-1050/18/23/12214) | electric fleet with grid feed-in; prices only | yes | no: whole fleet, at set times or on events | no |
+| [Rahmanifar et al. 2026](https://arxiv.org/abs/2612.41342) | electric fleet; traffic | yes | no re-planning on the road | no |
+| [Cokyasar et al. 2026](https://arxiv.org/abs/2607.18453) | charging schedule; delays | no | affected vehicles only | no |
+| [Zhang et al. 2022](https://arxiv.org/abs/2202.12983) | not electric; orders | no | one route at a time | no |
+
+Outside electric fleets, plan stability is an established concern of
+disruption management (Eglese and Zambirinis, 2018, *TOP* 26, 1-17), and a
+recent study of dynamic routing with a mixed fleet reports plans of similar
+cost with about eight times fewer reassignments when the old plan is the
+starting point (seen in summary only:
+[Applied Sciences 16(17) 8572](https://www.mdpi.com/2076-3417/16/17/8572)).
+
+**Gap.** References with full knowledge exist for electric vans for prices,
+traffic and single vans. We found no study of an electric fleet that splits
+the loss of a disrupted day into what re-planning can and cannot recover,
+compares scopes under one search and one time budget, and counts the changes
+that drivers see. That is the claim, and no more than that.
+
+Two weaknesses of such comparisons, ours of December 2026 included
+(docs/10), are dealt with here:
+
+* *Scope is mixed up with effort.* Larger scopes usually get more time and a
+  different algorithm. Here every scope uses the same search for the same
+  time.
+* *Re-planning is credited with finishing the first plan.* If the morning plan
+  is not very good, any further search improves it, disruption or not. A
+  **placebo** day measures this: the same re-plans at the same times, but
+  nothing has happened.
+
+## 11.3 Measures
+
+All costs are in rupees (`configs/costs_inr.yaml`) and come from what the vans
+did (docs/05 sec 5.7). The vans are booked for the day, so their fixed cost
+only decides the size of the fleet in the morning. A broken-down van is
+charged its way home.
+
+For one day, with C(x) the cost of driving it under policy x:
+
+    loss        = C(P0) - C(hindsight)
+    recovered   = C(P0) - C(x)
+    missed      = C(x) - C(best)
+    unavoidable = C(best) - C(hindsight)
+
+* **P0** repairs the plan by cheapest insertion and re-optimises nothing.
+* **best** is the joint re-plan of the whole fleet with five times the time.
+  It stands for what a planner without foresight can reach.
+* **hindsight** (`evrp.dynamic.hindsight`) knows every event from the morning
+  on. Orders cannot be served before they come in; promised orders must be
+  served; a van that will break down has to be home by then. It is the best
+  plan found by the same search, started from the morning plan and from the
+  best policy's day. So it is an upper bound on the cost of perfect
+  information, and `unavoidable` may be understated. On cases small enough to
+  enumerate, the search finds the optimum (`tests/test_joint.py`).
+
+`unavoidable` means unavoidable for planners that react. A planner with a
+forecast could recover part of it.
+
+Plan changes: customers moved to another van, and new lists sent to vans.
+
+## 11.4 Policies
+
+| Name | Scope after an event | Search |
+|---|---|---|
+| P0 | none | cheapest insertion |
+| J1 | vans concerned | joint |
+| J2 | and the 2 nearest | joint |
+| J3 | and all with a stop within 5 km | joint |
+| J4 | whole fleet | joint |
+| J4-long | whole fleet, five times the time | joint |
+| D2, D4 | as J2, J4 | decomposed (docs/05 sec 5.5) |
+
+The joint search (`evrp.dynamic.joint`) is ruin and recreate over all scoped
+vans, each from its own place, time, charge and load. It lifts the limitation
+recorded for the decomposed one, where customers change vans only in a first
+greedy step. That is a change to docs/05 sec 5.5; the decomposed version stays
+the default and is kept for comparison.
+
+## 11.5 Hypotheses
+
+* **H1** Most of the loss is unavoidable: `unavoidable / loss` is above one half
+  on average.
+* **H2** Under equal time, wider scopes recover more, with diminishing
+  returns: J2 recovers at least 80 % of what J4 does.
+* **H3** The placebo gain is a noticeable part of what J4 recovers, at least
+  10 %.
+* **H4** Small batteries raise the loss, and the share that is unavoidable.
+* **H5** Joint search recovers more than the decomposed one (J4 against D4).
+
+H1 was written after a four-day smoke test had hinted at it. They may all turn
+out wrong; that is reported either way.
+
+## 11.6 Analysis
+
+The unit is a day. Policies face the same day, so all comparisons are paired.
+
+* Main table: mean recovered cost per day in rupees and as a share of the
+  loss, with 95 % bootstrap intervals over days, by setting. Shares are ratios
+  of sums, not means of ratios: on quiet days the loss is close to zero.
+* Tests: Wilcoxon signed-rank against P0 with Holm correction over the
+  policies; effect size Vargha-Delaney A12 (docs/08 sec 8.3).
+* Days of one instance share its map and customers. Results are therefore given
+  per instance, and a claim about "electric fleets" needs the same sign on the
+  instances of more than one city.
+* Sensitivity: driver time, lateness, public charging price and battery wear
+  at the low and high ends of their ranges, on a subset of days.
+* A day on which any policy fails an audit is reported and left out for all.
+
+Settings are tuned on seeds from 101 up; the main experiment uses seeds 1 to 30.
+
+## 11.7 Pilot
+
+`configs/experiment/replanning_pilot.yaml`: 40 days on the Bengaluru instance,
+25 and 5 kWh, medium and high disruption. It decides how many days the main
+experiment needs. If P0 is already close to hindsight, the question becomes
+why re-planning rarely pays; if `unavoidable` dominates, foresight matters
+more than better re-planning.
+
+## 11.8 Limits and changes
+
+* One van type, one depot; orders are collected, not delivered.
+* Disruption rates are assumptions (docs/05 sec 5.2), not measured data.
+* Drivers follow plans exactly, and the clock does not run while planning.
+* Several prices are assumptions; each is marked in the file.
+* Found while building this, and fixed: the quick cost check in local search
+  overlooked the end reserve, and a van charged exactly enough for the next
+  station was taken not to reach it when re-planned. Both hurt the search on
+  5 kWh vans, not the validity of its plans. Results in docs/10 predate the
+  fixes.

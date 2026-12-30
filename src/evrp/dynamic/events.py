@@ -27,6 +27,9 @@ class EventType:
     TRAFFIC_SURGE = "TRAFFIC_SURGE"
     CUSTOMER_CANCEL = "CUSTOMER_CANCEL"
     SERVICE_OVERRUN = "SERVICE_OVERRUN"
+    # Nothing happened. Lets a policy re-plan anyway, to measure how much of
+    # its gain is only the additional search (docs/11 sec 11.4).
+    REVIEW = "REVIEW"
     SERVICE_END = "SERVICE_END"
     ARRIVAL = "ARRIVAL"
 
