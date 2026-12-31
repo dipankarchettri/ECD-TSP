@@ -182,23 +182,23 @@ Settings are tuned on seeds from 101 up; the main experiment uses seeds 1 to 30.
 `configs/experiment/replanning_pilot.yaml`: 40 days on the Bengaluru instances,
 25 and 5 kWh, medium and high disruption, seeds 101 to 110. No run failed, and
 hindsight was the cheapest on every day. Costs in rupees per day; 7 to 9 vans.
-The table predates the fix of driver time in hindsight (sec 11.8): it overstates
-what is unavoidable on days with a breakdown, and so understates the loss.
+This is the fifth pilot, made with the code of the main experiment.
 
 | | All | 25 kWh | 5 kWh |
 |---|---|---|---|
-| Cost under P0 | 3581 | 3206 | 3956 |
-| Loss | 536 | 556 | 517 |
-| Unavoidable, share of the loss | 30 % [24, 37] | 22 % [16, 30] | 38 % [29, 50] |
-| Recovered by J4 | 66 % [59, 72] | 73 % [64, 80] | 59 % [48, 67] |
-| Recovered by J2 | 57 % [49, 63] | 64 % [53, 71] | 49 % [38, 58] |
-| Recovered by J1 | 29 % [21, 37] | 36 % [26, 45] | 23 % [9, 35] |
-| Recovered by D4 | 15 % [7, 23] | 16 % [4, 27] | 14 % [4, 27] |
-| Placebo gain of J4 | 20 [12, 29] | 13 [8, 18] | 26 [12, 44] |
+| Cost under P0 | 3603 | 3234 | 3971 |
+| Loss | 570 | 597 | 544 |
+| Unavoidable, share of the loss | 35 % [28, 43] | 24 % [16, 33] | 48 % [39, 57] |
+| Recovered by J4 | 68 % [61, 75] | 80 % [72, 86] | 56 % [46, 63] |
+| Recovered by J2 | 56 % [49, 62] | 65 % [56, 71] | 47 % [36, 54] |
+| Recovered by J1 | 30 % [20, 39] | 35 % [19, 48] | 25 % [11, 35] |
+| Recovered by D4 | 17 % [11, 24] | 21 % [12, 31] | 12 % [5, 21] |
+| Placebo gain of J4 | 23 [13, 35] | 24 [10, 44] | 22 [10, 36] |
 
 So far this speaks against H1 and H3 and for H5. Of H4, small batteries went
-with a larger unavoidable share, but not with a larger loss. J2 recovers 86 % [78, 92]
-of what J4 does (H2), with 11 instead of 32 changed lists for drivers a day.
+with a larger unavoidable share, but not with a larger loss. J2 recovers 83 % [75, 90]
+of what J4 does (H2), with 11 instead of 34 changed lists for drivers a day.
+Five times the search time (J4-long) saved nothing over J4 on these days.
 The hypotheses stay as they were written; these are training seeds.
 
 **The main experiment** (`configs/experiment/replanning_main.yaml`) is fixed as
