@@ -30,7 +30,7 @@ from evrp.domain.state import FleetState, VehicleStatus
 from evrp.dynamic.events import Event, EventType
 from evrp.dynamic.fleet_manager import FleetManager
 from evrp.dynamic.joint import Plan, improve_plan, plan_rank, van_rank
-from evrp.dynamic.kpi import check_run
+from evrp.dynamic.kpi import check_run, executed_cost, recovery_cost
 from evrp.dynamic.planner import Planner
 from evrp.dynamic.rolling import advance_fleet
 from evrp.model.energy import EnergyModel
@@ -134,6 +134,9 @@ def solve_hindsight(
     if best_rank[0]:
         raise RuntimeError("no hindsight plan that every van can drive was found")
     state = fleet.state
+    planned = sum(
+        van_rank(planner, vid, tail, day.gone_from)[1]
+        for vid, tail in best.tails.items())
     for vid, tail in best.tails.items():
         if vid in day.gone_from:
             tail = planner.until_breakdown(vid, tail, day.gone_from[vid])[0]
@@ -152,6 +155,12 @@ def solve_hindsight(
             raise RuntimeError(f"vehicle {vid} drives on after its breakdown")
         if vs:
             vs.status = VehicleStatus.BROKEN  # its way home is paid for
+    # A plan chosen on a wrong price is not the best one found.
+    cost, _kpi = executed_cost(state, day.instance, config, dynamic)
+    driven = cost.total - cost.penalty_unserved + recovery_cost(
+        state, day.instance, config)
+    if not math.isclose(planned, driven, rel_tol=1e-6, abs_tol=1e-6):
+        raise RuntimeError(f"planned at {planned:.2f} but driven at {driven:.2f}")
     return state
 
 

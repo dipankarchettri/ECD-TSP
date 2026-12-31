@@ -223,7 +223,10 @@ def test_a_doomed_van_does_no_more_than_it_can():
 def test_hindsight_may_do_what_a_policy_did_with_a_doomed_van():
     """Regression: it had to have the van home by the breakdown, while a policy
     keeps the orders collected until then and pays for the way home."""
-    inst, model = _world([(0, 0), (10, 0), (20, 0), (0, 10)])
+    # The windows ask for both vans.
+    inst, model = _world(
+        [(0, 0), (10, 0), (20, 0), (0, 10)],
+        {1: (0.0, 25.0), 2: (0.0, 25.0), 3: (0.0, 12.0)})
     plan = [[0, 1, 2, 0], [0, 3, 0]]
     events = [Event(EventType.VEHICLE_BREAKDOWN, 25.0,
                     {"vehicle_id": 0, "severity": "total"})]
@@ -298,3 +301,23 @@ def test_same_seed_same_plan():
     assert found[0] == found[1]
 
 
+
+
+def test_the_last_trip_of_a_doomed_van_is_not_free():
+    """Regression: hindsight priced the driver of a van that breaks down only
+    up to its last visit to the depot, and piled orders on that trip."""
+    inst, model = _world([(0, 0), (10, 0), (0, 10), (0, 11), (0, 12)])
+    events = [Event(EventType.VEHICLE_BREAKDOWN, 45.0,
+                    {"vehicle_id": 0, "severity": "total"})]
+    day = known_day(inst, events, [], DYN)
+    run = _Run(inst, model, [[0, 1, 0, 2, 3, 4, 0], [0, 0]])
+    run.state.conditions = day.conditions
+    planner = _planner(run)
+    tail, dry, cost = planner.until_breakdown(0, [1, 0, 2, 3, 4, 0], 40.0)
+    assert tail[-1] == 4 and not dry
+    # As if it had driven home, but for the energy, which nobody pays for.
+    home = planner.evaluate(0, [*tail, 0]).cost
+    saved = home.energy - planner.evaluate(0, tail).cost.energy
+    assert saved > 0
+    assert cost == pytest.approx(
+        GA.objective.apply(home) - GA.objective.energy * saved)

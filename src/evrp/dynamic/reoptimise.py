@@ -36,6 +36,7 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass
 
+from evrp import clock
 from evrp.config import DynamicConfig, GAConfig, load_dynamic_config
 from evrp.domain.conditions import Slowdown
 from evrp.domain.entities import Instance, Vehicle
@@ -251,14 +252,14 @@ def rebalance(
     lowers the cost of the plan as evaluated (windows, charge, load and the
     vehicles' own starts included). A move that would leave the giving vehicle
     unable to reach a charger or the depot is not made. Stops at a local
-    optimum or at `deadline` (perf_counter time)."""
+    optimum or at `deadline` (evrp.clock)."""
     tails = {vid: list(t) for vid, t in tails.items()}
     moved = True
     while moved:
         moved = False
         for home in sorted(tails):
             for cid in planner.customers(tails[home]):
-                if time.perf_counter() >= deadline:
+                if clock.now() >= deadline:
                     return tails
                 rest = planner.best_tail(
                     home, [c for c in planner.stops(home, tails[home]) if c != cid])
@@ -320,7 +321,7 @@ def reoptimise(
 ) -> ReoptimiseOutcome:
     """Respond to `event` (see module docstring). The caller advances the
     fleet to the event's time first (evrp.dynamic.rolling.advance_fleet)."""
-    t0 = time.perf_counter()
+    t0, t0_wall = clock.now(), time.perf_counter()
     dynamic = dynamic or load_dynamic_config()
     state = fleet.state
     planner = Planner(fleet, instance, vehicle, energy_model, config, dynamic)
@@ -334,7 +335,7 @@ def reoptimise(
             v for v, plan in plans_before.items() if state.vehicles[v].planned != plan}
         return ReoptimiseOutcome(
             event=event, vehicle_id=vid, accepted=accepted, reason=reason,
-            wall_s=time.perf_counter() - t0,
+            wall_s=time.perf_counter() - t0_wall,
             changed=tuple(sorted(moved | response.affected)),
             rejected=response.rejected,
             unserved=tuple(sorted(set(state.unserved) - unserved_before)), **extra)
@@ -367,7 +368,7 @@ def reoptimise(
     if joint:
         found, gens = improve_plan(
             planner, Plan(old, offered), {c: refusal for c in offered},
-            max(0.0, budget - (time.perf_counter() - t0)),
+            max(0.0, budget - (clock.now() - t0)),
             make_rng(seed, f"joint:{event.type}:{event.time}"))
         solved, left_out = found.tails, found.left_out
     else:
@@ -375,7 +376,7 @@ def reoptimise(
         if len(scope) > 1:
             new = rebalance(planner, old, t0 + dynamic.rebalance_share * budget)
         per_vehicle = max(
-            (budget - (time.perf_counter() - t0)) / len(scope),
+            (budget - (clock.now() - t0)) / len(scope),
             dynamic.min_vehicle_budget_s)
         solved = {}
         for vid in scope:

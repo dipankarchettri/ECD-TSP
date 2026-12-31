@@ -21,7 +21,8 @@ held_out_fraction: 0.15
 output: results/replanning_main_2026-12
 
 seeds: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30]
-workers: 5  # wall-clock budgets: no more than idle cores
+workers: 5
+budget_clock: cpu  # budgets are seconds of computing; other programs cannot shorten them
 
 polish_seconds: 20  # second trips and the number of vans
 morning_lateness_per_hour: 36000  # rupees: nobody is planned to be served late

@@ -227,3 +227,13 @@ def test_lateness_behind_a_charging_stop_is_priced_in_the_search(seed):
         assert found == pytest.approx(driven.cost.penalty_tw, abs=1e-6)
         n_late += found > 0
     assert n_late
+
+
+def test_driver_time_runs_to_the_last_stop_of_a_route_that_ends_away():
+    """Regression: a van that broke down on its way was charged for its time
+    up to its last visit to the depot only, so hindsight gave it too much."""
+    inst, model = _world([(0, 0), (10, 0), (0, 10)])
+    args = inst, model, inst.vehicles[0], {}
+    assert evaluate_route([0, 1], *args).cost.time == pytest.approx(11.0)
+    assert evaluate_route([0, 1, 0, 2], *args).cost.time == pytest.approx(32.0)
+    assert evaluate_route([0, 1, 0, 2, 0], *args).cost.time == pytest.approx(42.0)

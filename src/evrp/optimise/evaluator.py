@@ -292,16 +292,15 @@ def evaluate_route(
     # Time propagation: earliest-feasible schedule for this fixed node
     # sequence under hard time windows. `depart` is the time the vehicle
     # leaves the node just processed (service end, or refuel end at a
-    # station); `route_time` becomes the final depot-arrival time, used as
-    # cost.time. This is the unique minimum feasible completion time for a
-    # fixed sequence: wait exactly until a window opens if early, nothing
+    # station); the last one is cost.time. This is the unique minimum
+    # feasible completion time for a fixed sequence: wait exactly until a
+    # window opens if early, nothing
     # more. (Previously this used a forward-time-slack-style D/E/L
     # accumulator that under-counted mandatory waiting once an earlier
     # customer's window had already forced a wait -- verified wrong against
     # a hand-computed schedule on a real instance, where it reported 190s
     # less than the provably minimal feasible completion time.)
     depart = start_time_s if start_time_s is not None else instance.depot.tw_start_s
-    route_time = depart
     TW = 0.0  # accumulated lateness (arrival past a node's tw_end)
     arrivals: list[float] = []
     departures: list[float] = []
@@ -372,7 +371,7 @@ def evaluate_route(
             # Return to depot: no service, just check lateness against close.
             TW += max(0.0, arrival - instance.depot.tw_end_s)
             # A second trip starts empty, once the vehicle is back.
-            route_time = depart = arrival
+            depart = arrival
             payload_kg = 0.0
             soc_arrival.append(soc_kwh)
             departures.append(arrival)
@@ -442,7 +441,7 @@ def evaluate_route(
     cost = CostBreakdown(
         distance=total_distance,
         energy=total_energy,
-        time=route_time,
+        time=departures[-1],  # also of a route that ends away from the depot
         battery=charge_cost,
         penalty_tw=TW,
         penalty_soc=soc_shortfall,

@@ -10,7 +10,8 @@ held_out_fraction: 0.15
 output: results/replanning_pilot_2026-12
 
 seeds: [101, 102, 103, 104, 105, 106, 107, 108, 109, 110]
-workers: 4  # wall-clock budgets: no more than idle cores
+workers: 5
+budget_clock: cpu  # budgets are seconds of computing; other programs cannot shorten them
 
 polish_seconds: 20  # second trips and the number of vans
 morning_lateness_per_hour: 36000  # rupees: nobody is planned to be served late

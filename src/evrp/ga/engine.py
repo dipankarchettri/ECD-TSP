@@ -11,10 +11,10 @@ from __future__ import annotations
 
 import hashlib
 import math
-import time
 
 import numpy as np
 
+from evrp import clock
 from evrp.config import GAConfig
 from evrp.domain.entities import Instance, Vehicle
 from evrp.domain.solution import CostBreakdown
@@ -209,10 +209,10 @@ def run_ga(
     everyone = {c.id for c in instance.customers}
     n_evaluations = 0
     t_ls_total = 0.0
-    t_start = time.perf_counter()
+    t_start = clock.now()
 
     def elapsed() -> float:
-        return time.perf_counter() - t_start
+        return clock.now() - t_start
 
     def customer_seqs(ind: Individual) -> list[list[int]]:
         return [[c for c in r if c in everyone] for r in ind.routes]
@@ -234,14 +234,14 @@ def run_ga(
     ) -> Individual | None:
         """Local search over customer sequences, as a new individual."""
         nonlocal n_evaluations, t_ls_total
-        t0 = time.perf_counter()
+        t0 = clock.now()
         seqs, _ = local_search(seqs, space, rng_ls, config.ls_max_evals)
         left = sorted(everyone.difference(*seqs))
         if left:  # local search may have made room
             seqs, left = absorb(seqs, left, space, rng_ls, config.ls_max_evals)
         seqs = _by_angle(seqs, instance)
         routes = routes_for(problem, space.work, seqs)
-        t_ls_total += time.perf_counter() - t0
+        t_ls_total += clock.now() - t0
         n_evaluations += 1
         if not routes or None in routes:
             return None

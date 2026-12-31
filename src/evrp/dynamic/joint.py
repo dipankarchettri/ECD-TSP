@@ -28,7 +28,6 @@ middle of a day and `evrp.dynamic.hindsight` from the start of one.
 
 from __future__ import annotations
 
-import time
 from collections.abc import Mapping
 from dataclasses import dataclass
 
@@ -36,6 +35,7 @@ import numpy as np
 from numba import njit
 from numba.typed import List
 
+from evrp import clock
 from evrp.dynamic.planner import FAR, Planner
 from evrp.ga.fleet import _with_insertion
 from evrp.ga.local_search import _cost
@@ -483,7 +483,7 @@ def improve_plan(
         _compiled = True
         improve_plan(
             planner, plan, leave_out, 0.0, np.random.default_rng(0), gone_from, 1)
-    t_end = time.perf_counter() + budget_s
+    t_end = clock.now() + budget_s
     settings, vids = planner.dynamic, sorted(plan.tails)
     everyone = [c for t in plan.tails.values() for c in planner.customers(t)]
     everyone += plan.left_out
@@ -511,7 +511,7 @@ def improve_plan(
 
     best_plan, best_rank = plan, plan_rank(planner, plan, leave_out, deadline)
     rounds, done = settings.joint_rounds, 0
-    t_start = time.perf_counter()
+    t_start = clock.now()
     for k in range(rounds):
         # Each round sees travel times as of the best plan so far.
         strict, late = List(), List()
@@ -555,7 +555,7 @@ def improve_plan(
         t_stop = t_start + (t_end - t_start) * (k + 1) / rounds
         n_round = 0
         while True:
-            now = time.perf_counter()
+            now = clock.now()
             share = (now - t_round) / max(1e-9, t_stop - t_round)
             if max_iterations is not None:
                 share = max(share, n_round * rounds / max_iterations)

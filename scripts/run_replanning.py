@@ -51,6 +51,7 @@ def _replans(outcomes: list) -> dict:
 
 
 def run_day(path: str, level: str, seed: int, cfg: dict) -> list[dict]:
+    from evrp import clock
     from evrp.config import GAConfig, load_dynamic_config
     from evrp.costs import load_costs
     from evrp.domain.entities import Instance
@@ -61,6 +62,8 @@ def run_day(path: str, level: str, seed: int, cfg: dict) -> list[dict]:
     from evrp.model.energy import ConstantRateModel
     from evrp.rng import make_rng
 
+    clock.use(cfg["budget_clock"])
+    t_wall, t_cpu = time.perf_counter(), time.process_time()
     costs = load_costs(**cfg.get("costs", {}))
     inst = costs.price_stations(Instance.from_json(ROOT / path))
     model = ConstantRateModel(cfg["constant_rate_kwh_per_km"])
@@ -156,6 +159,9 @@ def run_day(path: str, level: str, seed: int, cfg: dict) -> list[dict]:
         except Exception as exc:
             row["error"] = f"{type(exc).__name__}: {exc}"
         rows.append(row)
+    # How much of a core the day got: low when other programs were busy.
+    rows[0]["cpu_share"] = (time.process_time() - t_cpu) / (
+        time.perf_counter() - t_wall)
     return rows
 
 

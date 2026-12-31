@@ -182,6 +182,8 @@ Settings are tuned on seeds from 101 up; the main experiment uses seeds 1 to 30.
 `configs/experiment/replanning_pilot.yaml`: 40 days on the Bengaluru instances,
 25 and 5 kWh, medium and high disruption, seeds 101 to 110. No run failed, and
 hindsight was the cheapest on every day. Costs in rupees per day; 7 to 9 vans.
+The table predates the fix of driver time in hindsight (sec 11.8): it overstates
+what is unavoidable on days with a breakdown, and so understates the loss.
 
 | | All | 25 kWh | 5 kWh |
 |---|---|---|---|
@@ -205,6 +207,12 @@ disruption, seeds 1 to 30, so 720 days, with the time budgets of the pilot. From
 the pilot's spread, shares over 120 days come with an interval of about plus or
 minus 4 points. Results are not looked at before all days are done, other than
 for failures and for days on which hindsight is not the cheapest.
+
+**Budgets are seconds of computing** (`budget_clock: cpu`, `evrp.clock`), not
+seconds on the wall. On an idle machine the two are the same. The experiments
+share theirs with other programs, which would otherwise take search away from
+some days and policies and not from others. Every day records the share of a core
+it got (`cpu_share`).
 
 ## 11.8 Limits and changes
 
@@ -234,3 +242,14 @@ for failures and for days on which hindsight is not the cheapest.
   makes about 300. On five training days hindsight became 4 % cheaper on
   average for the same 60 seconds, and 120 seconds no longer improve it. The
   pilot was repeated, as the policies use the same search.
+* The main experiment was stopped after 291 of 720 days and started again from
+  the first. On one day hindsight was dearer than a policy: the evaluator
+  counted driver time only up to the last visit to the depot, so the last trip
+  of a van that breaks down on its way looked free, and hindsight gave it too
+  much to do. Costs were reported correctly, but the plans behind them were not
+  the best that could be found, on any day with a van that did not come home (61
+  of the 291). The policies never price such a route. Hindsight now also
+  checks that its plan costs what driving it costs. The same run had lost up to
+  half of its search time to other programs, hence the budgets in seconds of
+  computing. Of the stopped run, only the costs of the day in question were
+  looked at; nothing else was changed, and none of its figures is used.
