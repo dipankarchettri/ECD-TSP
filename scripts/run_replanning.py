@@ -94,7 +94,8 @@ def run_day(path: str, level: str, seed: int, cfg: dict) -> list[dict]:
         plan = routes, held_out, stats
         rows.append({
             **key, "day": "undisturbed", "policy": "plan", **figures(state, inst),
-            "wall_mean_s": time.perf_counter() - t0})
+            "wall_mean_s": time.perf_counter() - t0,
+            "routes": json.dumps(routes), "held_out": json.dumps(list(held_out))})
 
         rates = DisruptionRates(**cfg["intensities"][level])
         events = day_events(
@@ -127,7 +128,8 @@ def run_day(path: str, level: str, seed: int, cfg: dict) -> list[dict]:
                         cost=cost + diag["recovery_cost"],
                         cost_recovery=diag["recovery_cost"],
                         **{f"cost_{k}": getattr(parts, k) for k in PARTS},
-                        **diag["kpi"], **_replans(diag["reoptimise_outcomes"]))
+                        **diag["kpi"], **_replans(diag["reoptimise_outcomes"]),
+                        routes=json.dumps(done))
                     if day_kind == "disrupted":
                         driven.append((row["cost"], done))
                 except Exception as exc:  # one bad run must not end the batch
@@ -145,6 +147,8 @@ def run_day(path: str, level: str, seed: int, cfg: dict) -> list[dict]:
             found = figures(state, day.instance)
             found["wall_mean_s"] = time.perf_counter() - t0
             row |= found
+            row["routes"] = json.dumps(
+                [vs.executed for vs in state.vehicles.values()])
             # It starts from this very day, so it can only be cheaper. Kept, not
             # dropped: such a day is a bug to be understood.
             if found["cost"] > driven[0][0] + 0.01:

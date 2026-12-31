@@ -96,6 +96,11 @@ Plan changes: customers moved to another van, and new lists sent to vans.
 | J4 | whole fleet | joint |
 | J4-long | whole fleet, five times the time | joint |
 | D2, D4 | as J2, J4 | decomposed (docs/05 sec 5.5) |
+| J4-wait | whole fleet; vans that would be early wait before they set off | joint |
+
+J4-wait was added after the pilot and is exploratory: no hypothesis is about
+it. It asks whether part of the `unavoidable` loss can be had without a
+forecast, only by deciding later.
 
 The joint search (`evrp.dynamic.joint`) is ruin and recreate over all scoped
 vans, each from its own place, time, charge and load. It lifts the limitation
@@ -112,8 +117,11 @@ Bengaluru, are assumed at randomly drawn fuel stations until there are 150.
 Results on small batteries there describe such a network, not today's.
 
 Each city comes with 25 and 5 kWh vans, and with the original delivery windows
-(15 to 120 minutes) and windows twice as long. 25 kWh vans never need to charge
+(15 to 120 minutes) and windows twice as long. 25 kWh vans hardly ever charge
 on these days; 5 kWh is not a van on sale but a way to make charging matter.
+Events come at the same rate per hour until the last window closes. With wide
+windows that is later, so those days have more of them (18 against 11 on one
+trial day): between window widths, compare shares of the loss, not rupees.
 
 ### The morning plan and the vans
 
@@ -171,11 +179,32 @@ Settings are tuned on seeds from 101 up; the main experiment uses seeds 1 to 30.
 
 ## 11.7 Pilot
 
-`configs/experiment/replanning_pilot.yaml`: 40 days on the Bengaluru instance,
-25 and 5 kWh, medium and high disruption. It decides how many days the main
-experiment needs. If P0 is already close to hindsight, the question becomes
-why re-planning rarely pays; if `unavoidable` dominates, foresight matters
-more than better re-planning.
+`configs/experiment/replanning_pilot.yaml`: 40 days on the Bengaluru instances,
+25 and 5 kWh, medium and high disruption, seeds 101 to 110. No run failed, and
+hindsight was the cheapest on every day. Costs in rupees per day; 7 to 9 vans.
+
+| | All | 25 kWh | 5 kWh |
+|---|---|---|---|
+| Cost under P0 | 3581 | 3206 | 3956 |
+| Loss | 536 | 556 | 517 |
+| Unavoidable, share of the loss | 30 % [24, 37] | 22 % [16, 30] | 38 % [29, 50] |
+| Recovered by J4 | 66 % [59, 72] | 73 % [64, 80] | 59 % [48, 67] |
+| Recovered by J2 | 57 % [49, 63] | 64 % [53, 71] | 49 % [38, 58] |
+| Recovered by J1 | 29 % [21, 37] | 36 % [26, 45] | 23 % [9, 35] |
+| Recovered by D4 | 15 % [7, 23] | 16 % [4, 27] | 14 % [4, 27] |
+| Placebo gain of J4 | 20 [12, 29] | 13 [8, 18] | 26 [12, 44] |
+
+So far this speaks against H1 and H3 and for H5. Of H4, small batteries went
+with a larger unavoidable share, but not with a larger loss. J2 recovers 86 % [78, 92]
+of what J4 does (H2), with 11 instead of 32 changed lists for drivers a day.
+The hypotheses stay as they were written; these are training seeds.
+
+**The main experiment** (`configs/experiment/replanning_main.yaml`) is fixed as
+of this section: three cities, two batteries, two window widths, two levels of
+disruption, seeds 1 to 30, so 720 days, with the time budgets of the pilot. From
+the pilot's spread, shares over 120 days come with an interval of about plus or
+minus 4 points. Results are not looked at before all days are done, other than
+for failures and for days on which hindsight is not the cheapest.
 
 ## 11.8 Limits and changes
 

@@ -1,0 +1,58 @@
+# Main experiment of docs/11: when is re-planning worth it?
+#   python scripts/run_replanning.py --config configs/experiment/replanning_main.yaml
+# 3 cities x 2 batteries x 2 window widths x 2 disruption levels x 30 days.
+# Seeds 1 to 30 were not looked at before; the pilot used 101 and up.
+
+instances:
+  - data/instances/bengaluru_n100_seed42.json
+  - data/instances/bengaluru_n100_seed42_cap5.json
+  - data/instances/bengaluru_n100_seed42_wide.json
+  - data/instances/bengaluru_n100_seed42_cap5_wide.json
+  - data/instances/chennai_n100_noelev_seed42.json
+  - data/instances/chennai_n100_noelev_seed42_cap5.json
+  - data/instances/chennai_n100_noelev_seed42_wide.json
+  - data/instances/chennai_n100_noelev_seed42_cap5_wide.json
+  - data/instances/hyderabad_n100_noelev_seed42.json
+  - data/instances/hyderabad_n100_noelev_seed42_cap5.json
+  - data/instances/hyderabad_n100_noelev_seed42_wide.json
+  - data/instances/hyderabad_n100_noelev_seed42_cap5_wide.json
+constant_rate_kwh_per_km: 0.15
+held_out_fraction: 0.15
+output: results/replanning_main_2026-12
+
+seeds: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30]
+workers: 5  # wall-clock budgets: no more than idle cores
+
+polish_seconds: 20  # second trips and the number of vans
+morning_lateness_per_hour: 36000  # rupees: nobody is planned to be served late
+hindsight_seconds: 60
+
+# scope as in docs/05 sec 5.4; the same time for each, so that scope and time
+# are not mixed up. placebo: also run on a day when nothing happens.
+policies:
+  P0: { scope: P0, placebo: true }
+  D2: { scope: P2, solver: decomposed, budget_s: 2 }
+  D4: { scope: P4, solver: decomposed, budget_s: 2 }
+  J1: { scope: P1, budget_s: 2 }
+  J2: { scope: P2, budget_s: 2 }
+  J3: { scope: P3, budget_s: 2 }
+  J4: { scope: P4, budget_s: 2, placebo: true }
+  J4-long: { scope: P4, budget_s: 10, placebo: true }
+  J4-wait: { scope: P4, budget_s: 2, wait_first: true }  # exploratory
+
+# Events per hour over the whole fleet, as in e4_dynamic.yaml.
+intensities:
+  medium: { new_request: 2.0, customer_cancel: 0.3, station_outage: 0.2, breakdown: 0.1, traffic_surge: 0.5 }
+  high: { new_request: 5.0, customer_cancel: 0.6, station_outage: 0.5, breakdown: 0.3, traffic_surge: 1.0 }
+
+ga:  # as tuned for the static benchmark
+  budget_seconds: 20
+  population_size: 10
+  offspring_per_generation: 20
+  use_local_search: true
+  p_ls: 0.30
+  use_biased_fitness: true
+  n_elite: 4
+  n_close: 3
+  fleet_reduction_evals: 1000
+  p_ruin: 0.80
