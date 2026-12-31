@@ -47,17 +47,34 @@ only if it beats the direct repair by more than the cost of changing the plan.
 
 ## Results
 
+**How much of the fleet needs a new route after a disruption?** In the Bengaluru simulation, re-planning three vans saved about as much as re-planning the whole fleet under different search budgets.
+
 | Experiment | Finding |
 |---|---|
 | Static benchmark, 36 small instances | Best-known distance reached on 34, with every one of 30 seeds |
-| Static benchmark, 47 large test instances | 7.31 vans on average against 7.34 published; 1.7% mean distance gap on the 29 instances where every seed used the published number of vans |
-| Re-planning after disruptions | P2 costs 1.3% less than direct repair, about the same as P4, and responds in 0.9 s instead of 13 s |
+| Static benchmark, 47 large test instances | The fleet averaged 7.31 vans against 7.34 published. The mean distance gap was 1.7% on the 29 instances where every seed matched the published fleet size. |
+| Re-planning after disruptions | Mean cost savings over direct repair were 1.29% for three vans (P2) and 1.18% for the whole fleet (P4). |
 | Linear program for charging | No measurable gain over a greedy rule that also charges in idle time, at uniform energy prices |
 | Energy model | Matters for small batteries: ignoring temperature brings about 40% of 5 kWh vans home below their reserve |
 
-Published fleet sizes are from Keskin and Çatay (2016). The re-planning results come from one
-100-customer Bengaluru instance with two battery sizes. Methods, statistics and limitations are in
-[docs/10_results.md](docs/10_results.md).
+### Fleet size on the 47 large test instances
+
+We tuned the solver on nine other instances. Taking the best of 30 runs per test instance, the solver **matched the reference fleet size in 34 cases, used fewer vans in 10 and needed one extra van in three**.
+
+The [reference fleets](configs/experiment/e2_reference_fleet.yaml) use the smallest fleet across four charging strategies in Table 4 of the Keskin and Çatay working paper (Sabancı University eprint 26033). The 2016 journal article is listed under References. We did not compare against later records.
+
+### Re-planning after disruptions in Bengaluru
+
+We simulated one 100-customer instance with two battery sizes, 10 random seeds and two disruption intensities. Each policy faced the same starting plan and disruptions for each scenario.
+
+| Policy | Search budget | Mean response time | Mean cost saving over direct repair |
+| --- | ---: | ---: | ---: |
+| P2 — affected van and its two nearest neighbours | 2 s | 0.9 s | 1.29% |
+| P4 — whole fleet | 30 s | 13.1 s | 1.18% |
+
+The statistical comparison found no significant difference in cost savings between P2 and P4. Because the [search budgets](configs/dynamic.yaml) differed, the timing comparison cannot isolate the effect of re-planning scope alone.
+
+See the [experiment configuration](configs/experiment/e4_dynamic.yaml) and [full results and limitations](docs/10_results.md).
 
 ## Installation
 
