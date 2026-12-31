@@ -57,7 +57,7 @@ def run_day(path: str, level: str, seed: int, cfg: dict) -> list[dict]:
     from evrp.dynamic.engine import day_events, initial_plan, run_dynamic
     from evrp.dynamic.events import DisruptionRates, Event, EventType
     from evrp.dynamic.hindsight import book_vans, known_day, solve_hindsight
-    from evrp.dynamic.kpi import executed_cost
+    from evrp.dynamic.kpi import executed_cost, recovery_cost
     from evrp.model.energy import ConstantRateModel
     from evrp.rng import make_rng
 
@@ -72,8 +72,10 @@ def run_day(path: str, level: str, seed: int, cfg: dict) -> list[dict]:
 
     def figures(state, instance):
         cost, kpi = executed_cost(state, instance, booked, base)
+        towing = recovery_cost(state, instance, booked)
         return dict(
-            cost=cost.total, **{f"cost_{k}": getattr(cost, k) for k in PARTS}, **kpi)
+            cost=cost.total + towing, cost_recovery=towing,
+            **{f"cost_{k}": getattr(cost, k) for k in PARTS}, **kpi)
 
     rows: list[dict] = []
     with contextlib.redirect_stdout(io.StringIO()):

@@ -73,7 +73,8 @@ For one day, with C(x) the cost of driving it under policy x:
   It stands for what a planner without foresight can reach.
 * **hindsight** (`evrp.dynamic.hindsight`) knows every event from the morning
   on. Orders cannot be served before they come in; promised orders must be
-  served; a van that will break down has to be home by then. It is the best
+  served; a van that will break down keeps what it has collected by then, and
+  bringing it home is paid for, as for the policies. It is the best
   plan found by the same search, started from the morning plan and from the
   best policy's day. So it is an upper bound on the cost of perfect
   information, and `unavoidable` may be understated. On cases small enough to
@@ -195,3 +196,12 @@ more than better re-planning.
   trips 7 of the 12 vans booked were enough, and the rest stood by for free.
   While fixing that, the search was also taught to price lateness that comes
   from charging. No figure of either pilot is used.
+* The third pilot (40 days) ended without a failed run, but hindsight was
+  dearer than a policy on two days. It had to have a doomed van home before it
+  broke down, while a policy keeps the orders collected until then and pays for
+  the way home; now both follow the same rule. Looking for the reason also
+  showed that the joint search made only about ten steps a second for 5 kWh
+  vans, against 600 or more for 25 kWh. With two shortcuts (docs/05 sec 5.5) it
+  makes about 300. On five training days hindsight became 4 % cheaper on
+  average for the same 60 seconds, and 120 seconds no longer improve it. The
+  pilot was repeated, as the policies use the same search.

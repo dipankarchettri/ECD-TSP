@@ -170,6 +170,8 @@ class DynamicConfig(BaseModel):
     joint_start_temperature: float
     joint_end_temperature: float
     joint_rounds: int
+    joint_station_candidates: int
+    joint_exact_trials: int
     must_serve_price: float
 
 

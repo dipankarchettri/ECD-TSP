@@ -7,7 +7,8 @@ start of the day the plan already knows
 * which new orders come in. They still cannot be served before they do;
 * which orders are cancelled. They are never driven to;
 * when and where roads are slow and stations closed;
-* which van breaks down when. It has to be back at the depot by then.
+* which van breaks down when. What it has collected by then counts, and
+  bringing it home is paid for, as for the policies.
 
 It is found by search (evrp.dynamic.joint), so it is the best plan *found*:
 an upper bound on the cost of perfect information, not a proven optimum.
@@ -25,10 +26,10 @@ import numpy as np
 from evrp.config import DynamicConfig, GAConfig
 from evrp.domain.conditions import Conditions, Slowdown
 from evrp.domain.entities import Instance, Vehicle
-from evrp.domain.state import FleetState
+from evrp.domain.state import FleetState, VehicleStatus
 from evrp.dynamic.events import Event, EventType
 from evrp.dynamic.fleet_manager import FleetManager
-from evrp.dynamic.joint import Plan, improve_plan, plan_rank
+from evrp.dynamic.joint import Plan, improve_plan, plan_rank, van_rank
 from evrp.dynamic.kpi import check_run
 from evrp.dynamic.planner import Planner
 from evrp.dynamic.rolling import advance_fleet
@@ -114,7 +115,14 @@ def solve_hindsight(
         for vid, route in enumerate(routes):
             seq = [n for n in route[1:] if n == 0 or n in wanted]
             if any(seq):
-                tails[vid] = planner.best_tail(vid, seq)
+                # The route as given, chargers included, is among the options:
+                # what a policy has driven must stay possible.
+                given = [n for n in route[1:] if n in wanted or n in (
+                    0, *planner.stations)]
+                tails[vid] = min(
+                    (planner.best_tail(vid, seq), given if given[-1] == 0
+                     else [*given, 0]),
+                    key=lambda t, v=vid: van_rank(planner, v, t, day.gone_from))
         served = {n for t in tails.values() for n in planner.customers(t)}
         plan, _n = improve_plan(
             planner, Plan(tails, tuple(sorted(wanted - served))), leave_out,
@@ -127,6 +135,8 @@ def solve_hindsight(
         raise RuntimeError("no hindsight plan that every van can drive was found")
     state = fleet.state
     for vid, tail in best.tails.items():
+        if vid in day.gone_from:
+            tail = planner.until_breakdown(vid, tail, day.gone_from[vid])[0]
         planner.install(vid, tail)
     advance_fleet(
         fleet, math.inf, day.instance, energy_model, vehicle, planner.stations, 0.0)
@@ -139,7 +149,9 @@ def solve_hindsight(
     for vid, until in day.gone_from.items():
         vs = state.vehicles.get(vid)
         if vs and planner.customers(vs.executed) and vs.log[-1].arrival_s > until:
-            raise RuntimeError(f"vehicle {vid} is not back when it breaks down")
+            raise RuntimeError(f"vehicle {vid} drives on after its breakdown")
+        if vs:
+            vs.status = VehicleStatus.BROKEN  # its way home is paid for
     return state
 
 

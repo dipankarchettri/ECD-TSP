@@ -196,6 +196,25 @@ class Planner:
         dry = self.start(vid).short_kwh > TOL or self._dry(tail, res)
         return dry, self._price(vid, tail, res)
 
+    def until_breakdown(
+        self, vid: int, tail: list[int], until: float,
+    ) -> tuple[list[int], bool, float]:
+        """`tail` for a van that is known to break down for good at `until`:
+        (what it drives, whether it cannot, cost). As in `stop_vehicle` and
+        `kpi.recovery_cost`, a stop it has reached by then is finished, and the
+        way home from its last stop is paid for if it is not back."""
+        if not self.customers(tail):
+            return tail, *self.rank(vid, tail)
+        if self.evaluate(vid, tail).arrival_s[-1] <= until:
+            return tail, *self.rank(vid, tail)
+        last = max(k for k, n in enumerate(tail) if 0 < n <= self.n_customers)
+        out = tail[: last + 1]
+        dry, cost = self.rank(vid, out)
+        w, inst = self.config.objective, self.instance
+        cost += (w.distance * float(inst.distance_m[out[-1], 0])
+                 + w.time * float(inst.duration_s[out[-1], 0]))
+        return out, dry or self.evaluate(vid, out).arrival_s[-1] > until, cost
+
     # ------------------------------------------------------------------ #
     # Station placement for given customer sequences
     # ------------------------------------------------------------------ #

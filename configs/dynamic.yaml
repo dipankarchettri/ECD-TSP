@@ -40,6 +40,10 @@ joint_mean_removed: 10
 joint_max_string: 10
 joint_start_temperature: 0.003
 joint_end_temperature: 0.00003
+# Shortcuts for vans that have to charge: stations looked at between two stops,
+# and places tried for an order with the charging they need.
+joint_station_candidates: 1
+joint_exact_trials: 1
 joint_rounds: 2  # travel times are updated to the best plan in between
 # Price inside the search for leaving out a customer already promised, so high
 # that it only happens when nobody can come at all.

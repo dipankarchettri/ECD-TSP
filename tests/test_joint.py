@@ -210,15 +210,34 @@ def test_hindsight_never_drives_to_cancelled_orders():
     assert state.cancelled == [2]
 
 
-def test_hindsight_has_a_doomed_van_back_in_time():
+def test_a_doomed_van_does_no_more_than_it_can():
     inst, model = _world([(0, 0), (10, 0), (0, 10), (-10, 0)])
     events = [Event(EventType.VEHICLE_BREAKDOWN, 25.0,
                     {"vehicle_id": 0, "severity": "total"})]
     state, _ = _hindsight(
         inst, model, events, [], [[[0, 1, 2, 3, 0], [0, 0]]])
-    log = state.vehicles[0].log
-    assert log[-1].node == 0 and log[-1].arrival_s <= 25.0
+    assert state.vehicles[0].log[-1].arrival_s <= 25.0
     assert not state.unserved
+
+
+def test_hindsight_may_do_what_a_policy_did_with_a_doomed_van():
+    """Regression: it had to have the van home by the breakdown, while a policy
+    keeps the orders collected until then and pays for the way home."""
+    inst, model = _world([(0, 0), (10, 0), (20, 0), (0, 10)])
+    plan = [[0, 1, 2, 0], [0, 3, 0]]
+    events = [Event(EventType.VEHICLE_BREAKDOWN, 25.0,
+                    {"vehicle_id": 0, "severity": "total"})]
+    ran = _Run(inst, model, plan)
+    ran.fire(EventType.VEHICLE_BREAKDOWN, 25.0, vehicle_id=0, severity="total")
+    assert ran.state.vehicles[0].executed == [0, 1, 2]
+    day = known_day(inst, events, [], DYN)
+    state = solve_hindsight(
+        day, [[[0, 1, 2], [0, 3, 0]]], inst.vehicles[0], model, GA, DYN, 0.2,
+        make_rng(1, "h"))
+    assert state.vehicles[0].executed == [0, 1, 2]
+    assert state.vehicles[0].status == VehicleStatus.BROKEN
+    assert recovery_cost(state, inst, GA) == pytest.approx(
+        recovery_cost(ran.state, inst, GA))
 
 
 def test_two_closures_of_one_station_are_both_known():
@@ -247,7 +266,8 @@ def test_hindsight_beats_what_the_policies_did(seed):
     plan = initial_plan(
         inst, inst.vehicles[0], model, costs.ga_config(CFG, False), seed, 0.3)
     rates = DisruptionRates(
-        new_request=400.0, traffic_surge=150.0, customer_cancel=100.0)
+        new_request=400.0, traffic_surge=150.0, customer_cancel=100.0,
+        breakdown=150.0)
     events = day_events(rates, inst, plan[1], len(plan[0]), 0.3, seed)
     assert events
     policy = {}
@@ -262,7 +282,8 @@ def test_hindsight_beats_what_the_policies_did(seed):
         dyn, 1.5, make_rng(seed, "h"))
     cost, kpi = executed_cost(state, day.instance, ga, dyn)
     assert kpi["n_cancelled"] == len(day.cancelled)
-    assert cost.total <= min(c for c, _ in policy.values()) + 1e-6
+    towing = recovery_cost(state, day.instance, ga)
+    assert cost.total + towing <= min(c for c, _ in policy.values()) + 1e-6
 
 
 def test_same_seed_same_plan():

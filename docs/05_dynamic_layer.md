@@ -321,3 +321,10 @@ charge and load. Customers can change vans throughout, not only in a first
 greedy step, and an order the direct response turned down is offered to it
 once more. The decomposed procedure above stays the default. Why both exist,
 and how they are compared, is in [11_research_design.md](11_research_design.md).
+
+For vans that have to charge, costing one route with its best stops takes about
+2 ms, far too long to do for every place an order could go. The search
+therefore looks at `joint_station_candidates` stations between two stops, and
+tries an order with the charging it needs only at the `joint_exact_trials`
+places with the smallest detour (more only while none can be driven). The plan
+it returns gets its stops from all candidate stations again.

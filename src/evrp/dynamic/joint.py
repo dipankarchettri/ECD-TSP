@@ -10,11 +10,14 @@ common start is assumed, unlike in `Split`.
 
 The search is elastic. Lateness is priced instead of forbidden, and a customer
 may stay out at the price given for them, so there is always a current plan
-to improve on. Its view of the day is approximate in two ways: travel times
+to improve on. Its view of the day is approximate in three ways: travel times
 are those expected from when the current plan reaches each place, and where
-charging makes a van late, the stops are chosen as if it did not matter. The
-plans it returns are therefore only
-candidates: the caller costs them with `Planner.rank`.
+charging makes a van late, the stops are chosen as if it did not matter; and
+only the nearest stations are looked at, for the most promising places of an
+order (joint_station_candidates, joint_exact_trials). Without that last
+shortcut vans that have to charge got about ten steps a second. The plans it
+returns are therefore only candidates: they get their stops from all stations,
+and the caller costs them with `Planner.rank`.
 
 A van may unload at the depot and go out again. That stop is tried only right
 before or after an order whose load does not fit otherwise.
@@ -47,7 +50,7 @@ from evrp.optimise.kernel import (
 )
 
 MEMO_BITS = 14  # per van
-CHUNK = 100  # iterations between two looks at the clock
+CHUNK = 20  # iterations between two looks at the clock
 BLINK = 0.01  # chance to overlook a position, as in the paper
 
 _compiled = False
@@ -275,13 +278,20 @@ def _order(strict, pool, n_pool):
 
 @njit(cache=True)
 def _insert_all(strict, late, w, key, val, routes, length, cost, where, pool,
-                n_pool, omega, empty, leave_out):
+                n_pool, omega, empty, leave_out, n_exact):
     """Put the pool back, each at the cheapest place. Those for whom staying
-    out is cheaper are kept in pool[:returned]."""
+    out is cheaper are kept in pool[:returned].
+
+    A route that has to charge is slow to cost. Such places are tried in the
+    order of the detour they need without charging, and after n_exact of them
+    the best so far is taken, unless there is none yet."""
     n_r = len(length)
     tmp = np.zeros(routes.shape[1] + 3, np.int64)
     n_pos = 2 * (int(length.sum()) + 2 * n_pool + n_r + 1)
-    try_bound = np.zeros(n_pos)
+    try_bound, try_detour = np.zeros(n_pos), np.zeros(n_pos)
+    plain = np.zeros(n_r)  # cost of the routes if charging were not needed
+    for r in range(n_r):
+        plain[r] = _late_bound(strict[r], routes[r], length[r], omega[r])[0]
     try_late = np.zeros(n_pos)
     try_r, try_pos = np.zeros(n_pos, np.int64), np.zeros(n_pos, np.int64)
     try_how = np.zeros(n_pos, np.int64)
@@ -304,15 +314,20 @@ def _insert_all(strict, late, w, key, val, routes, length, cost, where, pool,
                             best, b_r, b_pos, b_how = exact - cost[r], r, pos, how
                         else:
                             try_bound[n_try] = bound - cost[r]
+                            try_detour[n_try] = bound - plain[r]
                             try_late[n_try] = lateness
                             try_r[n_try], try_pos[n_try] = r, pos
                             try_how[n_try] = how
                             n_try += 1
                     if how == 0 and lateness < INF:
                         break  # the load fits, no need to unload
-        for k in np.argsort(try_bound[:n_try]):
+        n_tried = 0
+        for k in np.argsort(try_detour[:n_try]):
             if try_bound[k] >= best:
+                continue
+            if n_tried >= n_exact and b_r >= 0:
                 break
+            n_tried += 1
             r, pos, how = try_r[k], try_pos[k], try_how[k]
             m = _place(routes[r], length[r], pos, c, how, tmp)
             exact = _exact(strict, late, w, key, val, r, tmp, m, omega,
@@ -327,6 +342,7 @@ def _insert_all(strict, late, w, key, val, routes, length, cost, where, pool,
         routes[b_r, :m] = tmp[:m]
         length[b_r] = m
         cost[b_r] += best
+        plain[b_r] = _late_bound(strict[b_r], tmp, m, omega[b_r])[0]
         where[c] = b_r
     return n_out
 
@@ -341,7 +357,7 @@ def _copy(routes, length, cost, where, out, into):
 
 @njit(cache=True)
 def _run(strict, late, w, key, val, cur, best, new, nbrs, omega, empty,
-         leave_out, mean_removed, max_string, temperature, n_iter, seed):
+         leave_out, mean_removed, max_string, n_exact, temperature, n_iter, seed):
     """n_iter ruin-and-recreate steps. cur, best, new: (routes, length, cost
     per route, van of each customer, [count, ids...] of those left out)."""
     np.random.seed(seed)  # numba's own generator, not NumPy's global one
@@ -374,7 +390,7 @@ def _run(strict, late, w, key, val, cur, best, new, nbrs, omega, empty,
         _order(strict, pool, n_pool)
         n_out = _insert_all(
             strict, late, w, key, val, routes, length, cost, where, pool, n_pool,
-            omega, empty, leave_out)
+            omega, empty, leave_out, n_exact)
         out[0] = n_out
         out[1 : n_out + 1] = pool[:n_out]
         value = total(new)
@@ -457,8 +473,9 @@ def improve_plan(
     number of iterations.
 
     leave_out: price of not serving a customer; anyone not listed must be
-    served (at a price no detour reaches). gone_from: van -> time by which it
-    has to be back at the depot because it breaks down then.
+    served (at a price no detour reaches). gone_from: van -> time at which it
+    breaks down for good (Planner.until_breakdown). The search plans as if it
+    needed the charge to come home all the same; the true cost does not.
     """
     global _compiled
     if not _compiled:
@@ -502,15 +519,24 @@ def improve_plan(
             p = planner.anchored_problem(
                 vid, False, expected_durations(planner, vid, best_plan))
             if vid in deadline:
-                p = p._replace(tw_end=np.minimum(p.tw_end, deadline[vid]))
+                tw_end = np.minimum(p.tw_end, deadline[vid])
+                tw_end[0] = p.tw_end[0]  # it need not be home by then
+                p = p._replace(tw_end=tw_end)
             late.append(p._replace(tw_end=np.full_like(p.tw_end, FAR)))
             strict.append(_after_closures(planner, vid, p))
+        # The search looks at the nearest stations only; the plans it finds get
+        # their stops from all candidates.
+        quick_strict, quick_late = List(), List()
+        for full, quick in ((strict, quick_strict), (late, quick_late)):
+            for p in full:
+                quick.append(p._replace(cand=np.ascontiguousarray(
+                    p.cand[:, :, : settings.joint_station_candidates])))
         key[:], val[:] = 0, 0.0
         cur = _solution(best_plan, vids, planner)
         for r in range(len(vids)):
             cur[2][r] = _price(
-                strict, late, planner._work, key, val, r, cur[0][r], cur[1][r],
-                omega, empty)
+                quick_strict, quick_late, planner._work, key, val, r, cur[0][r],
+                cur[1][r], omega, empty)
         if not np.isfinite(cur[2]).all():
             # Not drivable as it stands: hand every such route out again.
             broken = np.flatnonzero(~np.isfinite(cur[2]))
@@ -537,16 +563,17 @@ def improve_plan(
                 break
             hot, cold = settings.joint_start_temperature, settings.joint_end_temperature
             temperature = scale * hot * (cold / hot) ** min(1.0, max(0.0, share))
-            _run(strict, late, planner._work, key, val, cur, best, new, nbrs, omega,
-                 empty, out_price, settings.joint_mean_removed,
-                 settings.joint_max_string, temperature, CHUNK,
+            _run(quick_strict, quick_late, planner._work, key, val, cur, best, new,
+                 nbrs, omega, empty, out_price, settings.joint_mean_removed,
+                 settings.joint_max_string, settings.joint_exact_trials,
+                 temperature, CHUNK,
                  int(rng.integers(2**31)))
             n_round += CHUNK
         done += n_round
         for found in (best, cur):
             left = tuple(int(c) for c in found[4][1 : found[4][0] + 1])
             seqs = [found[0][r, : found[1][r]].tolist() for r in range(len(vids))]
-            tails = _with_stations(planner, vids, seqs, strict, late)
+            tails = _with_stations(planner, vids, seqs, strict, late, deadline)
             candidate = Plan(tails, left)
             rank = plan_rank(planner, candidate, leave_out, deadline)
             if rank < best_rank:
@@ -569,7 +596,9 @@ def _after_closures(planner: Planner, vid: int, p):
     return p._replace(tw_start=tw_start)
 
 
-def _with_stations(planner, vids, seqs, strict, late) -> dict[int, list[int]]:
+def _with_stations(
+    planner, vids, seqs, strict, late, gone_from,
+) -> dict[int, list[int]]:
     """Charging stops for every sequence: the best of the planner's own
     placements and those made with the expected travel times."""
     tails = {}
@@ -580,26 +609,34 @@ def _with_stations(planner, vids, seqs, strict, late) -> dict[int, list[int]]:
                 route = routes_for(problem, planner._work, [seq])[0]
                 if route is not None:
                     options.append(route[1:])
-        tails[vid] = min(options, key=lambda t: planner.rank(vid, t))
+        tails[vid] = min(options, key=lambda t: van_rank(planner, vid, t, gone_from))
     return tails
+
+
+def van_rank(
+    planner: Planner, vid: int, tail: list[int],
+    gone_from: Mapping[int, float] | None = None,
+) -> tuple[bool, float]:
+    """`Planner.rank`, for a van that may be known to break down."""
+    until = (gone_from or {}).get(vid)
+    if until is None:
+        return planner.rank(vid, tail)
+    return planner.until_breakdown(vid, tail, until)[1:]
 
 
 def plan_rank(
     planner: Planner, plan: Plan, leave_out: Mapping[int, float],
     gone_from: Mapping[int, float] | None = None,
 ) -> tuple[int, float]:
-    """(vans that cannot drive their route, true cost). A van that is not
-    back when it breaks down counts as one that cannot."""
+    """(vans that cannot drive their route, true cost). A van that breaks
+    down before its last order is one that cannot."""
     failures, total = 0, 0.0
     for vid, tail in plan.tails.items():
-        dry, cost = planner.rank(vid, tail)
-        until = (gone_from or {}).get(vid)
-        if until is not None and planner.customers(tail):
-            dry = dry or planner.evaluate(vid, tail).arrival_s[-1] > until
+        dry, cost = van_rank(planner, vid, tail, gone_from)
         failures += dry
         total += cost
     must = planner.dynamic.must_serve_price
     return failures, total + sum(leave_out.get(c, must) for c in plan.left_out)
 
 
-__all__ = ["Plan", "expected_durations", "improve_plan", "plan_rank"]
+__all__ = ["Plan", "expected_durations", "improve_plan", "plan_rank", "van_rank"]
